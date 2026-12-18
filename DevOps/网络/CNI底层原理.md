@@ -1,14 +1,33 @@
-## CNI 底层原理 —— Flannel 与 Calico 的数据面深度拆解
+# Flannel 与 Calico 跨节点通信
 
-> **DevOps 核心知识点**： Flannel VXLAN 封包的完整链路是什么？Calico BGP 路由是怎么写进宿主机内核的？IPIP 模式和 VXLAN 有什么区别？跨子网场景怎么选？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [08 Kubernetes 服务与网络](../../CATALOG.md#unit-08) · 第 07 课
+
+> **学习目标**　画出封装转发和路由转发的数据包路径。
+
+<details>
+<summary>本篇目录 · 7 节</summary>
+
+- [01 · CNI 接口规范](#s01)
+- [02 · Flannel VXLAN 深度拆解](#s02)
+- [03 · Calico 三种模式](#s03)
+- [04 · Flannel vs Calico 全面对比](#s04)
+- [05 · 数据包完整旅程（对比图）](#s05)
+- [06 · AI 算力集群 CNI 选型](#s06)
+- [07 · 底层内核机制补充](#s07)
+
+</details>
+
+> **思考题**　Flannel VXLAN 封包的完整链路是什么？Calico BGP 路由是怎么写进宿主机内核的？IPIP 模式和 VXLAN 有什么区别？跨子网场景怎么选？
 >
-> **前置知识**：本文是 [[Ingress 与 CNI]] 的深度延伸，聚焦数据面封包/路由的底层实现。建议先掌握 [[kube-proxy 与内核转发]] 中 iptables / IPVS 的内核转发机制。
+> **前置知识**：本文是 [Ingress 与 CNI](../kubernetes/Ingress%20与%20CNI.md) 的深度延伸，聚焦数据面封包/路由的底层实现。建议先掌握 [kube-proxy 与内核转发](../kubernetes/kube-proxy%20与内核转发.md) 中 iptables / IPVS 的内核转发机制。
 
 ---
 
-### 一、CNI 接口规范
+<a id="s01"></a>
 
-#### 1. CNI 不是一个程序，是一个标准接口
+## 01 · CNI 接口规范
+
+### CNI 不是一个程序，是一个标准接口
 
 CNI 全称 Container Network Interface，本质是一份 **JSON 配置 + 一组二进制插件**。K8s 自己不做网络，只定义了"你必须实现这些接口"的契约。
 
@@ -18,7 +37,7 @@ CNI 全称 Container Network Interface，本质是一份 **JSON 配置 + 一组�
 | **二进制插件** | 放在 `/opt/cni/bin/`，kubelet 通过 exec 调用，参数通过 stdin + 环境变量传递 |
 | **CNI 命令** | 只有 4 个动作：`ADD`（创建网络）、`DEL`（删除网络）、`CHECK`（健康检查）、`VERSION` |
 
-#### 2. 调用链路
+### 调用链路
 
 ```mermaid
 sequenceDiagram
@@ -38,9 +57,9 @@ sequenceDiagram
     CRI-->>kubelet: PodSandbox Ready
 ```
 
-> **关键理解**：[[Kubelet]] 调用 [[CRI]]（containerd），containerd 先创建 [[Pause 容器]] 占住 [[Namespace]]，再 exec 调用 CNI 插件配置网络。CNI 插件的职责就是：**创建 veth pair -> 分配 IP -> 设置路由 -> 连接网桥**。
+> **关键理解**：[Kubelet](../kubernetes/Kubelet.md) 调用 [CRI](../容器/CRI.md)（containerd），containerd 先创建 [Pause 容器](../../基础概念/Pause%20容器.md) 占住 [Namespace](../操作系统/Namespace.md)，再 exec 调用 CNI 插件配置网络。CNI 插件的职责就是：**创建 veth pair -> 分配 IP -> 设置路由 -> 连接网桥**。
 
-#### 3. 典型 CNI 配置文件
+### 典型 CNI 配置文件
 
 ```json
 {
@@ -58,9 +77,11 @@ sequenceDiagram
 
 ---
 
-### 二、Flannel VXLAN 深度拆解
+<a id="s02"></a>
 
-#### 1. 架构总览
+## 02 · Flannel VXLAN 深度拆解
+
+### 架构总览
 
 ```mermaid
 graph LR
@@ -86,7 +107,7 @@ graph LR
 
 **链路**：Pod A -> veth -> cni0 bridge -> flannel.1 (VTEP) -> UDP 封包 -> 物理网络 -> 对端 VTEP -> cni0 -> veth -> Pod B
 
-#### 2. VXLAN 封包结构
+### VXLAN 封包结构
 
 ```
 +-----------------+-----------+---------------+-------------------+-----------------+-----------+---------+
@@ -102,7 +123,7 @@ graph LR
 - **VXLAN Header**：VNI（VXLAN Network Identifier）标识隧道
 - **Inner Ethernet + IP**：Pod A -> Pod B 的原始数据包，完整保留
 
-#### 3. FDB + ARP 表：flannel 如何知道对端在哪
+### FDB + ARP 表：flannel 如何知道对端在哪
 
 VXLAN 封包的核心问题：**Pod B 的 IP (10.244.2.8) 对应哪个 Node 的 VTEP？** flannel 通过两张表解决：
 
@@ -123,7 +144,7 @@ ip neigh show dev flannel.1
 
 **flanneld 守护进程**通过监听 K8s API（Node 事件）自动学习：哪个 Node 分了哪个子网、VTEP MAC 是什么、Node IP 是什么，然后写入 FDB 和 ARP 表。
 
-#### 4. flanneld 守护进程职责
+### flanneld 守护进程职责
 
 ```mermaid
 graph TB
@@ -136,7 +157,7 @@ graph TB
     style FD fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 5. 性能开销分析
+### 性能开销分析
 
 | 开销来源 | 影响 | 量化 |
 |----------|------|------|
@@ -148,11 +169,13 @@ graph TB
 
 ---
 
-### 三、Calico 三种模式
+<a id="s03"></a>
+
+## 03 · Calico 三种模式
 
 Calico 的核心思想：**把每台 Node 变成一台路由器**，用标准的 BGP 协议交换路由信息，数据包直接按路由表转发，无需封包。
 
-#### 1. BGP 全互联（Full Mesh）
+### BGP 全互联（Full Mesh）
 
 ```mermaid
 graph TB
@@ -197,7 +220,7 @@ ip route show
 
 **Full Mesh 限制**：每个 Node 和其他所有 Node 建 BGP 会话，会话数 = **N*(N-1)/2 = O(N^2)**。100 个节点 = 4950 个 BGP 会话，500 个节点 = 124,750 个会话 —— **BGP 会话数爆炸**。
 
-#### 2. BGP Route Reflector（大集群方案）
+### BGP Route Reflector（大集群方案）
 
 ```mermaid
 graph TB
@@ -230,7 +253,7 @@ graph TB
 
 **实践**：大集群（>100 节点）必须部署 Route Reflector。通常选 2-3 台稳定的 Node 作为 RR，所有其他 Node 只和 RR 建 BGP 会话。RR 负责将路由反射给所有 Client。
 
-#### 3. IPIP 模式（跨子网兜底）
+### IPIP 模式（跨子网兜底）
 
 **痛点**：BGP 直接路由要求两个 Node **在同一个二层网络**（同子网），内核才能直接通过 MAC 地址投递。如果 Node-1 在 `192.168.1.0/24`，Node-2 在 `172.16.1.0/24`（跨子网），**BGP 路由直连不通**——中间路由器不认识 Pod IP，会丢包。
 
@@ -270,7 +293,7 @@ graph TB
 - **跨子网**：自动切换 IPIP 封包（仅 20 字节开销）
 - 配置：`ipipMode: CrossSubnet`
 
-#### 4. 封包开销对比
+### 封包开销对比
 
 | 模式 | 额外头部 | 封包结构 | MTU 影响 | 性能损耗 |
 |------|----------|----------|----------|----------|
@@ -280,14 +303,16 @@ graph TB
 
 ---
 
-### 四、Flannel vs Calico 全面对比
+<a id="s04"></a>
+
+## 04 · Flannel vs Calico 全面对比
 
 | 维度 | Flannel (VXLAN) | Calico (BGP/IPIP) |
 |------|-----------------|-------------------|
 | **转发机制** | Overlay 隧道（VXLAN 封包/解包） | Underlay 路由（BGP 广播） / IPIP 兜底 |
 | **封包开销** | 50 字节（ETH+IP+UDP+VXLAN） | 0 字节（BGP 直连）/ 20 字节（IPIP） |
 | **性能损耗** | 20-30% 吞吐折损 | BGP 直连 ~0% / IPIP ~5-10% |
-| **Network Policy** | **不支持** | **原生支持**（基于 iptables/[[eBPF]]） |
+| **Network Policy** | **不支持** | **原生支持**（基于 iptables/[eBPF](../操作系统/eBPF.md)） |
 | **大集群支持** | flanneld 压力大但可用 | Route Reflector 方案成熟 |
 | **跨子网** | 天然支持（UDP 隧道穿越一切） | BGP 直连不通，需切 IPIP/CrossSubnet |
 | **运维复杂度** | 低（开箱即用） | 中（需理解 BGP、可能需配 RR） |
@@ -297,9 +322,11 @@ graph TB
 
 ---
 
-### 五、数据包完整旅程（对比图）
+<a id="s05"></a>
 
-#### Flannel VXLAN 链路
+## 05 · 数据包完整旅程（对比图）
+
+### Flannel VXLAN 链路
 
 ```mermaid
 sequenceDiagram
@@ -329,7 +356,7 @@ sequenceDiagram
     V2->>PB: 到达 Pod B
 ```
 
-#### Calico BGP 链路
+### Calico BGP 链路
 
 ```mermaid
 sequenceDiagram
@@ -359,16 +386,18 @@ sequenceDiagram
 
 ---
 
-### 六、AI 算力集群 CNI 选型
+<a id="s06"></a>
+
+## 06 · AI 算力集群 CNI 选型
 
 | 场景 | 推荐方案 | 原因 |
 |------|----------|------|
 | **分布式训练（NCCL AllReduce）** | Calico BGP 或 Cilium | 训练通信（梯度同步）对延迟和带宽极其敏感，20-30% 的封包折损 = 训练时间增加 20-30%，**完全不可接受** |
 | **推理服务** | Calico CrossSubnet | 最务实：同子网 BGP 零开销，跨子网 IPIP 仅 20B 开销，兼顾性能与兼容性 |
-| **万卡集群** | CNI 只管控制面 | 数据面走 **RDMA / GPUDirect RDMA**，绕过 CPU 和内核协议栈，详见 [[RDMA与RoCEv2]] |
-| **多租户隔离** | Calico + Network Policy | 原生支持 NetworkPolicy，基于 [[eBPF]] 实现 Pod 级别网络隔离 |
+| **万卡集群** | CNI 只管控制面 | 数据面走 **RDMA / GPUDirect RDMA**，绕过 CPU 和内核协议栈，详见 [RDMA与RoCEv2](RDMA与RoCEv2.md) |
+| **多租户隔离** | Calico + Network Policy | 原生支持 NetworkPolicy，基于 [eBPF](../操作系统/eBPF.md) 实现 Pod 级别网络隔离 |
 
-#### 万卡集群的网络分层
+### 万卡集群的网络分层
 
 ```mermaid
 graph TB
@@ -391,17 +420,19 @@ graph TB
     style Data fill:#f9e79f,stroke:#f39c12
 ```
 
-> **核心认知**：在真正的万卡 AI 集群中，CNI 只是"管家"——负责 K8s 控制面通信、Service 发现、监控采集等。真正的训练数据传输走独立的 RDMA 网络（100Gbps+ InfiniBand 或 RoCEv2），完全绕过内核协议栈和 CNI。详见 [[RDMA与RoCEv2]]。
+> **核心认知**：在真正的万卡 AI 集群中，CNI 只是"管家"——负责 K8s 控制面通信、Service 发现、监控采集等。真正的训练数据传输走独立的 RDMA 网络（100Gbps+ InfiniBand 或 RoCEv2），完全绕过内核协议栈和 CNI。详见 [RDMA与RoCEv2](RDMA与RoCEv2.md)。
 
 ---
 
-### 七、底层内核机制补充
+<a id="s07"></a>
 
-#### 1. veth pair 与 [[Namespace]]
+## 07 · 底层内核机制补充
+
+### veth pair 与 [Namespace](../操作系统/Namespace.md)
 
 每个 Pod 的网络 namespace 通过 veth pair 与宿主机连接。veth pair 是一对虚拟网卡：一端在 Pod 的 netns 里（`eth0`），另一端在宿主机上（Flannel: 接到 `cni0` 网桥；Calico: 命名为 `cali-xxx`，不接网桥，直接参与路由）。
 
-#### 2. Calico 为什么不用网桥
+### Calico 为什么不用网桥
 
 Flannel 用 `cni0` Linux Bridge 做本机 Pod 间转发，Calico 则完全不用网桥——**每个 veth 端点直接配一条 /32 路由**：
 
@@ -414,6 +445,10 @@ ip route show
 
 这意味着即使同一台机器上的 Pod 间通信，也走内核路由表——更统一、更可控，且方便 Network Policy 在路由层做拦截。
 
-#### 3. eBPF 加持：Cilium 的进化
+### eBPF 加持：Cilium 的进化
 
-Cilium 用 [[eBPF]] 程序替代 iptables 做包过滤和路由，绕过了 netfilter 框架。在 Calico 的基础上进一步降低延迟，同时提供 L7 可观测性（HTTP/gRPC 级别的流量监控）。Calico 自身也在引入 eBPF 数据面作为可选模式。
+Cilium 用 [eBPF](../操作系统/eBPF.md) 程序替代 iptables 做包过滤和路由，绕过了 netfilter 框架。在 Calico 的基础上进一步降低延迟，同时提供 L7 可观测性（HTTP/gRPC 级别的流量监控）。Calico 自身也在引入 eBPF 数据面作为可选模式。
+
+---
+
+[← 上一篇 · CNI 与 Pod 网络配置](../kubernetes/CNI.md) · [本单元目录](../../CATALOG.md#unit-08) · [下一篇 · Ingress 与 HTTP 入口路由 →](../kubernetes/Ingress.md)

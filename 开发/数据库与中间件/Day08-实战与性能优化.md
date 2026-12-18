@@ -1,10 +1,31 @@
-## Redis 实战与性能优化 —— 从命令级调优到架构级治理
+# Redis 性能调优与故障排查
 
-> **关联主题**：[[Day06-数据结构底层实现]] · [[Day07-持久化与高可用]] · [[分布式锁]] · [[缓存三大灾难]] · [[百万并发秒杀系统]] · [[限流算法]] · [[幂等性]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 08 课
+
+> **学习目标**　如何区分大键、热点键和慢命令导致的延迟？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景：Redis 性能优化四维模型](#s01)
+- [02 · Pipeline 批量操作](#s02)
+- [03 · Lua 脚本](#s03)
+- [04 · 大 Key 问题](#s04)
+- [05 · 热 Key 问题](#s05)
+- [06 · 内存淘汰策略](#s06)
+- [07 · 内存优化](#s07)
+- [08 · 缓存设计模式](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Redis 数据结构与底层编码](Day06-数据结构底层实现.md) · [Redis 持久化与高可用](Day07-持久化与高可用.md) · [分布式锁](../分布式系统/分布式锁.md) · [缓存三大灾难](../分布式系统/缓存三大灾难.md) · [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) · [限流算法](../分布式系统/限流算法.md) · [幂等性](../分布式系统/幂等性.md)
 
 ---
 
-### 零、全景：Redis 性能优化四维模型
+<a id="s01"></a>
+
+## 01 · 全景：Redis 性能优化四维模型
 
 ```mermaid
 graph LR
@@ -54,9 +75,11 @@ SLOWLOG GET 10                            # 查看最近 10 条慢查询
 
 ---
 
-### 一、Pipeline 批量操作
+<a id="s02"></a>
 
-#### 1. 为什么需要 Pipeline
+## 02 · Pipeline 批量操作
+
+### 为什么需要 Pipeline
 
 客户端将多条命令打包一次发送，服务端依次执行后一次性返回。省掉 **N-1 次 RTT**。
 
@@ -67,7 +90,7 @@ SLOWLOG GET 10                            # 查看最近 10 条慢查询
 | 命令类型 | 任意 | ✅ 任意组合 | ⚠️ 仅 GET/SET 系列 |
 | Cluster 兼容 | ✅ 自动路由 | ⚠️ 需按 slot 分组 | ⚠️ 所有 key 须同 slot |
 
-#### 2. Python 实战代码
+### Python 实战代码
 
 ```python
 import redis, time
@@ -95,7 +118,7 @@ def batch_pipeline(r, commands, batch_size=1000):
     return all_results
 ```
 
-#### 3. Go 实战代码
+### Go 实战代码
 
 ```go
 ctx := context.Background()
@@ -109,7 +132,7 @@ cmds, err := pipe.Exec(ctx)
 // Cluster 模式：go-redis 自动按 slot 分组
 ```
 
-#### 4. Pipeline 最佳实践
+### Pipeline 最佳实践
 
 | 要点 | 说明 |
 |------|------|
@@ -120,9 +143,11 @@ cmds, err := pipe.Exec(ctx)
 
 ---
 
-### 二、Lua 脚本
+<a id="s03"></a>
 
-#### 1. 为什么用 Lua
+## 03 · Lua 脚本
+
+### 为什么用 Lua
 
 Redis 单线程模型保证 Lua 脚本**原子执行**：执行期间不会有其他命令插入。
 
@@ -132,7 +157,7 @@ Redis 单线程模型保证 Lua 脚本**原子执行**：执行期间不会有�
 | 条件判断 | ❌ 入队后不能读中间结果 | ✅ if/else/循环 | ❌ |
 | CAS 操作 | ❌ 需 WATCH（竞争高重试多） | ✅ 天然 CAS | ❌ |
 
-#### 2. EVAL 与 EVALSHA
+### EVAL 与 EVALSHA
 
 ```bash
 # EVAL：直接执行（每次传输完整脚本）
@@ -144,7 +169,7 @@ SCRIPT LOAD "return redis.call('SET', KEYS[1], ARGV[1])"
 EVALSHA a42059b356c875f0717db19a51f6aaa9161571a2 1 mykey myvalue
 ```
 
-#### 3. 经典场景一：滑动窗口限流
+### 经典场景一：滑动窗口限流
 
 ```lua
 -- 滑动窗口限流（链接 [[限流算法]]）
@@ -165,7 +190,7 @@ else
 end
 ```
 
-#### 4. 经典场景二：原子扣库存
+### 经典场景二：原子扣库存
 
 ```lua
 -- 秒杀扣库存 check-and-set（链接 [[百万并发秒杀系统]]）
@@ -182,7 +207,7 @@ deduct = r.register_script(LUA_SCRIPT)
 remaining = deduct(keys=["stock:sku:10001"], args=[1])
 ```
 
-#### 5. 经典场景三：分布式锁安全释放
+### 经典场景三：分布式锁安全释放
 
 ```lua
 -- check owner then delete（链接 [[分布式锁]]）
@@ -193,7 +218,7 @@ else
 end
 ```
 
-#### 6. Lua 注意事项
+### Lua 注意事项
 
 | 注意事项 | 后果 |
 |---------|------|
@@ -212,16 +237,18 @@ EVAL "..." 2 {seckill}:stock:10001 {seckill}:orders:10001 1
 
 ---
 
-### 三、大 Key 问题
+<a id="s04"></a>
 
-#### 1. 什么是大 Key
+## 04 · 大 Key 问题
+
+### 什么是大 Key
 
 | 数据类型 | **大 Key 阈值** | 示例 |
 |---------|----------------|------|
 | String | > **10KB** | 序列化用户画像 JSON |
 | Hash/Set/ZSet/List | 元素 > **5000** | 粉丝列表、全站排行榜 |
 
-#### 2. 大 Key 的危害
+### 大 Key 的危害
 
 ```mermaid
 graph TD
@@ -243,7 +270,7 @@ graph TD
 | **阻塞** | ❌ DEL 100 万 Hash field → 1-2s 不可用 |
 | **持久化** | ⚠️ AOF fsync 延迟增大 |
 
-#### 3. 发现大 Key
+### 发现大 Key
 
 ```bash
 # 方法一：在线扫描（基于 SCAN，不阻塞）
@@ -257,7 +284,7 @@ pip install rdbtools python-lzf
 rdb -c memory dump.rdb --bytes 10240 -f big_keys.csv
 ```
 
-#### 4. 删除大 Key
+### 删除大 Key
 
 ```mermaid
 graph LR
@@ -289,7 +316,7 @@ def delete_big_hash(key, batch_size=100):
             break
 ```
 
-#### 5. 预防：设计阶段拆分
+### 预防：设计阶段拆分
 
 | 场景 | 拆分方案 |
 |------|---------|
@@ -300,9 +327,11 @@ def delete_big_hash(key, batch_size=100):
 
 ---
 
-### 四、热 Key 问题
+<a id="s05"></a>
 
-#### 1. 什么是热 Key
+## 05 · 热 Key 问题
+
+### 什么是热 Key
 
 QPS 极高的单个 Key，所有请求集中到 Cluster 同一节点。典型：秒杀商品、明星微博、热门直播间。
 
@@ -319,7 +348,7 @@ graph TD
     N3 --> E2["❌ 触发 failover"]
 ```
 
-#### 2. 发现热 Key
+### 发现热 Key
 
 | 方法 | 优点 | 缺点 |
 |------|------|------|
@@ -328,7 +357,7 @@ graph TD
 | 代理层统计（Twemproxy/Codis） | ✅ 无侵入 | ⚠️ 需代理架构 |
 | SDK 埋点 | ✅ 最精确 | ⚠️ 改业务代码 |
 
-#### 3. 解决方案
+### 解决方案
 
 ```mermaid
 graph TB
@@ -366,9 +395,11 @@ func GetHotKey(ctx context.Context, key string) (string, error) {
 
 ---
 
-### 五、内存淘汰策略
+<a id="s06"></a>
 
-#### 1. 八种策略（Redis 4.0+）
+## 06 · 内存淘汰策略
+
+### 八种策略（Redis 4.0+）
 
 ```mermaid
 graph TB
@@ -398,7 +429,7 @@ graph TB
 | **volatile-ttl** | 有过期 | TTL 最短 | ✅ 按重要性设 TTL |
 | **volatile-random** | 有过期 | 随机 | ❌ 不推荐 |
 
-#### 2. LRU vs LFU
+### LRU vs LFU
 
 | 维度 | **LRU（最近最少使用）** | **LFU（最不经常使用）** |
 |------|--------------------|--------------------|
@@ -408,7 +439,7 @@ graph TB
 | 劣势 | ❌ 全表扫描污染缓存 | ⚠️ 新 key 计数低可能被误删 |
 | 推荐 | 访问均匀 | ✅ **有冷热分层时首选** |
 
-#### 3. Redis 近似 LRU：采样淘汰
+### Redis 近似 LRU：采样淘汰
 
 Redis **不维护**全局链表，用**随机采样** `maxmemory-samples` 个 key（默认 5），淘汰其中 LRU 值最小的。
 
@@ -421,9 +452,11 @@ CONFIG SET maxmemory-policy allkeys-lfu
 
 ---
 
-### 六、内存优化
+<a id="s07"></a>
 
-#### 1. 内存分析与碎片
+## 07 · 内存优化
+
+### 内存分析与碎片
 
 ```bash
 INFO memory
@@ -451,7 +484,7 @@ CONFIG SET active-defrag-threshold-lower 10   # >10% 开始
 CONFIG SET active-defrag-cycle-max 25         # 最大 CPU 25%
 ```
 
-#### 2. 过期 Key 清理
+### 过期 Key 清理
 
 | 机制 | 触发时机 | 策略 |
 |------|---------|------|
@@ -459,9 +492,9 @@ CONFIG SET active-defrag-cycle-max 25         # 最大 CPU 25%
 | **定期删除** | 每 100ms | 随机抽 20 key，>25% 过期则继续 |
 | **淘汰策略** | 内存达 maxmemory | LRU/LFU 等策略淘汰 |
 
-> ⚠️ 大量 key 同时过期 = "缓存雪崩"根因之一 → TTL 加随机偏移（链接 [[缓存三大灾难]]）
+> ⚠️ 大量 key 同时过期 = "缓存雪崩"根因之一 → TTL 加随机偏移（链接 [缓存三大灾难](../分布式系统/缓存三大灾难.md)）
 
-#### 3. 编码优化
+### 编码优化
 
 紧凑编码（ziplist/listpack）比标准编码省 **3-10 倍**内存：
 
@@ -483,9 +516,11 @@ HSET user:1001 name "张三" age "25" city "北京"
 
 ---
 
-### 七、缓存设计模式
+<a id="s08"></a>
 
-#### 1. Cache Aside（旁路缓存）—— 90% 场景首选
+## 08 · 缓存设计模式
+
+### Cache Aside（旁路缓存）—— 90% 场景首选
 
 ```mermaid
 graph TB
@@ -518,15 +553,15 @@ def update_with_double_delete(key, db_update_func, delay_ms=500):
     threading.Timer(delay_ms/1000, r.delete, [key]).start()  # 延迟再删
 ```
 
-#### 2. Read/Write Through
+### Read/Write Through
 
 应用只与缓存层交互，缓存层封装 DB 读写。读未命中 → 缓存层自动查 DB 回填。代表：Spring `@Cacheable`。
 
-#### 3. Write Behind（异步写回）
+### Write Behind（异步写回）
 
 写缓存即返回，后台异步批量写 DB。极高写性能，但 ❌ 缓存宕机丢数据。适合计数器、浏览量。
 
-#### 4. 三种模式对比
+### 三种模式对比
 
 | 维度 | **Cache Aside** | **Read/Write Through** | **Write Behind** |
 |------|----------------|----------------------|-----------------|
@@ -537,24 +572,25 @@ def update_with_double_delete(key, db_update_func, delay_ms=500):
 
 ---
 
-### 知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 | 主题 | 关键内容 | 关联笔记 |
 |------|---------|---------|
-| Pipeline 批量 | RTT 优化、分批执行、Cluster slot 分组 | [[Day06-数据结构底层实现]] |
-| Lua 脚本 | EVAL/EVALSHA、限流/扣库存/释放锁 | [[分布式锁]] |
-| 大 Key 治理 | bigkeys 扫描、UNLINK 异步删、分桶拆分 | [[Day07-持久化与高可用]] |
-| 热 Key 方案 | 本地缓存、Key 分片、读副本分散 | [[百万并发秒杀系统]] |
-| 八种淘汰策略 | LRU/LFU 近似算法、采样淘汰 | [[Day06-数据结构底层实现]] |
-| 内存碎片 | activedefrag、安全重启、碎片监控 | [[Day07-持久化与高可用]] |
-| 过期 Key 清理 | 惰性删除 + 定期删除 | [[缓存三大灾难]] |
-| 编码优化 | ziplist/listpack、Hash 替代 String | [[Day06-数据结构底层实现]] |
-| Cache Aside | 先更新 DB 再删缓存、延迟双删 | [[缓存三大灾难]] |
-| 缓存三模式 | Cache Aside / Read Through / Write Behind | [[百万并发秒杀系统]] |
-| 滑动窗口限流 | Lua 实现、Cluster Hash Tag | [[限流算法]] |
-| 秒杀扣库存 | check-and-set 原子操作 | [[幂等性]] |
+| Pipeline 批量 | RTT 优化、分批执行、Cluster slot 分组 | [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) |
+| Lua 脚本 | EVAL/EVALSHA、限流/扣库存/释放锁 | [分布式锁](../分布式系统/分布式锁.md) |
+| 大 Key 治理 | bigkeys 扫描、UNLINK 异步删、分桶拆分 | [Redis 持久化与高可用](Day07-持久化与高可用.md) |
+| 热 Key 方案 | 本地缓存、Key 分片、读副本分散 | [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) |
+| 八种淘汰策略 | LRU/LFU 近似算法、采样淘汰 | [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) |
+| 内存碎片 | activedefrag、安全重启、碎片监控 | [Redis 持久化与高可用](Day07-持久化与高可用.md) |
+| 过期 Key 清理 | 惰性删除 + 定期删除 | [缓存三大灾难](../分布式系统/缓存三大灾难.md) |
+| 编码优化 | ziplist/listpack、Hash 替代 String | [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) |
+| Cache Aside | 先更新 DB 再删缓存、延迟双删 | [缓存三大灾难](../分布式系统/缓存三大灾难.md) |
+| 缓存三模式 | Cache Aside / Read Through / Write Behind | [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) |
+| 滑动窗口限流 | Lua 实现、Cluster Hash Tag | [限流算法](../分布式系统/限流算法.md) |
+| 秒杀扣库存 | check-and-set 原子操作 | [幂等性](../分布式系统/幂等性.md) |
 
 ---
 
-> 📅 **Day 8 / 12** — 数据库与中间件系列
-> ⬅️ 上一篇：[[Day07-持久化与高可用]]　|　➡️ 下一篇：[[Day09-架构与核心机制]]
+[← 上一篇 · Redis 持久化与高可用](Day07-持久化与高可用.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · Kafka 分区、副本与消费组 →](Day09-架构与核心机制.md)

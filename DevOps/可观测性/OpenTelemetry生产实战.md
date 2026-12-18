@@ -1,14 +1,36 @@
-## OpenTelemetry 生产实战 —— 三信号统一与 AI 推理链路追踪
+# OpenTelemetry 与分布式追踪
 
-> **DevOps 核心知识点**： OpenTelemetry 和 Jaeger/Prometheus 什么关系？Collector 怎么部署最合理？怎么做到业务零代码改动就有追踪能力？三信号怎么关联？AI 推理链路的 Trace 怎么设计？采样策略怎么平衡成本和覆盖率？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [11 可观测性与可靠性](../../CATALOG.md#unit-11) · 第 02 课
+
+> **学习目标**　同一次请求的日志、指标和链路如何关联？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 为什么需要 OpenTelemetry？](#s01)
+- [02 · OTel Collector 架构](#s02)
+- [03 · Collector 部署模式](#s03)
+- [04 · K8s 零代码注入](#s04)
+- [05 · 三信号关联（Metrics ↔ Traces ↔ Logs）](#s05)
+- [06 · AI 推理链路追踪](#s06)
+- [07 · 采样策略生产调优](#s07)
+- [08 · 后端选型](#s08)
+- [09 · 成本控制](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **思考题**　OpenTelemetry 和 Jaeger/Prometheus 什么关系？Collector 怎么部署最合理？怎么做到业务零代码改动就有追踪能力？三信号怎么关联？AI 推理链路的 Trace 怎么设计？采样策略怎么平衡成本和覆盖率？
 >
-> **前置知识**：[[分布式追踪与日志架构]]（Trace/Span 基础）、[[安全与可观测性]]（Day 22 Prometheus 基础）、[[SLO与PromQL深度]]（Day 28）
+> **前置知识**：[分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md)（Trace/Span 基础）、[安全与可观测性](../kubernetes/安全与可观测性.md)（09.08 Prometheus 基础）、[SLO与PromQL深度](SLO与PromQL深度.md)（11.01）
 
 ---
 
-### 一、为什么需要 OpenTelemetry？
+<a id="s01"></a>
 
-#### 1. 三大信号各自为战的痛点
+## 01 · 为什么需要 OpenTelemetry？
+
+### 三大信号各自为战的痛点
 
 在 OpenTelemetry（OTel）出现之前，可观测性三大信号各有各的采集方案、协议和 SDK——排障时要在三个系统之间反复跳转：
 
@@ -20,7 +42,7 @@
 
 **痛点**：告警来了 → Grafana 看 Metrics → 切 Jaeger 查 Trace → 切 Kibana 搜日志 → 三个系统来回跳，排障 30 分钟。
 
-#### 2. OTel 的统一愿景
+### OTel 的统一愿景
 
 ```mermaid
 graph TB
@@ -58,9 +80,11 @@ graph TB
 
 ---
 
-### 二、OTel Collector 架构
+<a id="s02"></a>
 
-#### 1. 三段 Pipeline
+## 02 · OTel Collector 架构
+
+### 三段 Pipeline
 
 OTel Collector 是整个架构的**数据枢纽**——接收数据、处理数据、导出到后端。核心是 Receivers → Processors → Exporters 三段管道：
 
@@ -98,7 +122,7 @@ graph LR
     style EXPO fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. 完整 Collector 配置示例
+### 完整 Collector 配置示例
 
 ```yaml
 # otel-collector-config.yaml（核心片段）
@@ -153,7 +177,9 @@ service:
 
 ---
 
-### 三、Collector 部署模式
+<a id="s03"></a>
+
+## 03 · Collector 部署模式
 
 生产环境中 Collector 怎么部署需要考虑运行环境。三种模式各有适用场景：
 
@@ -163,7 +189,7 @@ service:
 | **Gateway** | Deployment（多副本） | 集中式，适合跨集群聚合、尾采样 | 中心化处理、跨集群 |
 | **Sidecar** | 每个 Pod 一个 | 最精细隔离，但资源开销大 | 特殊需求（多租户强隔离） |
 
-#### 生产推荐：Agent + Gateway 混合架构
+### 生产推荐：Agent + Gateway 混合架构
 
 ```mermaid
 graph TB
@@ -212,15 +238,17 @@ graph TB
 
 ---
 
-### 四、K8s 零代码注入
+<a id="s04"></a>
 
-#### 1. OTel Operator + Instrumentation CRD
+## 04 · K8s 零代码注入
+
+### OTel Operator + Instrumentation CRD
 
 这是 OTel 在 K8s 中最强大的能力——**业务不改一行代码，运维 apply 一个 YAML 就能注入追踪能力**。
 
 原理：OTel Operator 通过 MutatingWebhook 拦截 Pod 创建请求 → 自动注入 init-container（下载 OTel SDK Agent）+ 环境变量（配置 Collector 地址）。
 
-#### 2. Instrumentation CRD 示例
+### Instrumentation CRD 示例
 
 ```yaml
 apiVersion: opentelemetry.io/v1alpha1
@@ -246,7 +274,7 @@ spec:
     image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-nodejs:latest
 ```
 
-#### 3. 在 Pod 上启用注入
+### 在 Pod 上启用注入
 
 ```yaml
 # 只需给 Deployment 加一个 annotation 即可
@@ -277,11 +305,13 @@ spec:
 
 ---
 
-### 五、三信号关联（Metrics ↔ Traces ↔ Logs）
+<a id="s05"></a>
+
+## 05 · 三信号关联（Metrics ↔ Traces ↔ Logs）
 
 这是可观测性体系的**终极目标**——三种信号不是孤立的，而是通过 TraceID 串联成一条完整的排障链路。
 
-#### 1. 三种关联方式
+### 三种关联方式
 
 | 关联 | 机制 | 效果 |
 |------|------|------|
@@ -289,7 +319,7 @@ spec:
 | **Traces → Logs** | TraceID 注入日志：Logger MDC 自动填入 | Loki/Kibana 按 TraceID 过滤该请求全部日志 |
 | **Logs → Traces** | 日志中的 TraceID 超链接 | Grafana Explore 中日志行点击 → 跳转 Trace 详情 |
 
-#### 2. 三信号联动排障流程
+### 三信号联动排障流程
 
 ```mermaid
 sequenceDiagram
@@ -309,7 +339,7 @@ sequenceDiagram
     Note over SRE: 🎯 根因: 银行 API 超时<br/>处理: 配置熔断降级
 ```
 
-#### 3. Exemplar 配置
+### Exemplar 配置
 
 ```yaml
 # Prometheus 开启 Exemplar: features: [exemplar-storage]
@@ -320,15 +350,17 @@ jsonData:
       datasourceUid: tempo-datasource
 ```
 
-> 详细的 Exemplar 原理和 PromQL Exemplar 查询参见 [[SLO与PromQL深度]]。Prometheus → Tempo 的联动是 [[安全与可观测性]] 监控体系的关键升级。
+> 详细的 Exemplar 原理和 PromQL Exemplar 查询参见 [SLO与PromQL深度](SLO与PromQL深度.md)。Prometheus → Tempo 的联动是 [安全与可观测性](../kubernetes/安全与可观测性.md) 监控体系的关键升级。
 
 ---
 
-### 六、AI 推理链路追踪
+<a id="s06"></a>
 
-> **联动知识**：AI 推理平台的四层架构详见 [[大模型推理平台]]（Day 43），GPU 调度详见 [[千卡AI训练集群调度]]（Day 44）。本节聚焦推理链路的 Trace 设计。
+## 06 · AI 推理链路追踪
 
-#### 1. 典型 AI 推理链路
+> **联动知识**：AI 推理平台的四层架构详见 [大模型推理平台](../系统设计/大模型推理平台.md)（22.08），GPU 调度详见 [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md)（22.09）。本节聚焦推理链路的 Trace 设计。
+
+### 典型 AI 推理链路
 
 ```mermaid
 graph LR
@@ -348,7 +380,7 @@ graph LR
     style DECODE fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 2. 关键 Span 属性设计
+### 关键 Span 属性设计
 
 | Span 属性 | 类型 | 说明 | 告警阈值建议 |
 |-----------|------|------|------------|
@@ -360,7 +392,7 @@ graph LR
 | `kv_cache_usage_pct` | float | KV Cache 使用率 | > 90% |
 | `queue_wait_ms` | float | 排队等待时间 | > 5000ms |
 
-#### 3. 自定义 Span 代码示例（Python）
+### 自定义 Span 代码示例（Python）
 
 ```python
 from opentelemetry import trace
@@ -385,7 +417,7 @@ async def inference(request):
             decode_span.set_attribute("tpot_ms", result.avg_tpot)
 ```
 
-#### 4. 慢请求定位实战
+### 慢请求定位实战
 
 ```
 用户反馈：AI 助手首字等了 5 秒才出来
@@ -395,13 +427,15 @@ async def inference(request):
 → Queue 2s → 所有 Pod 排队满 → KEDA 扩容阈值设太高 → 调低到 3
 ```
 
-> 这就是 Trace 的价值：不是告诉你"慢了"（Metrics 已经告诉你了），而是告诉你"慢在哪里、为什么慢"。与 [[大模型推理平台]] 中 KEDA 扩容指标联动，形成"发现 → 定位 → 修复"的闭环。
+> 这就是 Trace 的价值：不是告诉你"慢了"（Metrics 已经告诉你了），而是告诉你"慢在哪里、为什么慢"。与 [大模型推理平台](../系统设计/大模型推理平台.md) 中 KEDA 扩容指标联动，形成"发现 → 定位 → 修复"的闭环。
 
 ---
 
-### 七、采样策略生产调优
+<a id="s07"></a>
 
-#### 1. 三种采样策略对比
+## 07 · 采样策略生产调优
+
+### 三种采样策略对比
 
 | 策略 | 决策时机 | 优点 | 缺点 | 适用场景 |
 |------|---------|------|------|---------|
@@ -409,7 +443,7 @@ async def inference(request):
 | **Tail-based** | Trace 完成后（看完整结果） | 100% 保留异常链路 | Collector 需缓存全量 Span | 金融/支付关键链路 |
 | **混合策略** | Head 1% + Tail 保留异常 | 平衡成本和覆盖率 | 配置复杂度中等 | **推荐生产方案** |
 
-#### 2. Tail-based Sampling 配置
+### Tail-based Sampling 配置
 
 ```yaml
 # Collector Gateway 的 tail_sampling processor
@@ -433,7 +467,9 @@ processors:
 
 ---
 
-### 八、后端选型
+<a id="s08"></a>
+
+## 08 · 后端选型
 
 | 后端 | 存储引擎 | 特点 | 成本 | 适用场景 |
 |------|---------|------|------|---------|
@@ -461,7 +497,9 @@ graph TB
 
 ---
 
-### 九、成本控制
+<a id="s09"></a>
+
+## 09 · 成本控制
 
 在千万级 QPS 系统中，全量 Trace 存储成本会失控。三层成本控制缺一不可：
 
@@ -489,17 +527,23 @@ processors:
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 本文概念 | 关联主题 | 关联方式 |
 |---------|---------|---------|
-| OTel SDK 三信号统一 | [[分布式追踪与日志架构]] | Trace/Span/Context 基础理论 |
-| Collector Pipeline | [[分布式日志平台]] | 类似 Fluent Bit → Kafka → ES 的分层管道 |
-| Exemplar 关联 | [[SLO与PromQL深度]] | Prometheus Exemplar 查询语法 |
-| Prometheus 采集 | [[安全与可观测性]] | ServiceMonitor 与 Prometheus 架构 |
-| AI 推理链路追踪 | [[大模型推理平台]] | vLLM Prefill/Decode 两阶段与 TTFT/TPOT |
-| GPU 监控指标 | [[千卡AI训练集群调度]] | DCGM Exporter 与 GPU 可观测性 |
-| 长期 Metrics 存储 | [[Thanos与VictoriaMetrics]] | Trace 后端选型与 Metrics 后端选型同类思考 |
-| K8s 零代码注入 | [[Device Plugin]] | Webhook 注入机制与 Device Plugin 注册同为 K8s 扩展模式 |
-| 尾采样策略 | [[分布式追踪与日志架构]] | Head-based vs Tail-based 采样理论 |
-| Tempo 对象存储 | [[Thanos与VictoriaMetrics]] | S3 低成本存储是 Trace 和 Metrics 共同的降本利器 |
+| OTel SDK 三信号统一 | [分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md) | Trace/Span/Context 基础理论 |
+| Collector Pipeline | [分布式日志平台](../系统设计/分布式日志平台.md) | 类似 Fluent Bit → Kafka → ES 的分层管道 |
+| Exemplar 关联 | [SLO与PromQL深度](SLO与PromQL深度.md) | Prometheus Exemplar 查询语法 |
+| Prometheus 采集 | [安全与可观测性](../kubernetes/安全与可观测性.md) | ServiceMonitor 与 Prometheus 架构 |
+| AI 推理链路追踪 | [大模型推理平台](../系统设计/大模型推理平台.md) | vLLM Prefill/Decode 两阶段与 TTFT/TPOT |
+| GPU 监控指标 | [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md) | DCGM Exporter 与 GPU 可观测性 |
+| 长期 Metrics 存储 | [Thanos与VictoriaMetrics](Thanos与VictoriaMetrics.md) | Trace 后端选型与 Metrics 后端选型同类思考 |
+| K8s 零代码注入 | [Device Plugin](../kubernetes/Device%20Plugin.md) | Webhook 注入机制与 Device Plugin 注册同为 K8s 扩展模式 |
+| 尾采样策略 | [分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md) | Head-based vs Tail-based 采样理论 |
+| Tempo 对象存储 | [Thanos与VictoriaMetrics](Thanos与VictoriaMetrics.md) | S3 低成本存储是 Trace 和 Metrics 共同的降本利器 |
+
+---
+
+[← 上一篇 · SLI、SLO 与 PromQL 查询](SLO与PromQL深度.md) · [本单元目录](../../CATALOG.md#unit-11) · [下一篇 · Thanos 与 VictoriaMetrics 选型 →](Thanos与VictoriaMetrics.md)

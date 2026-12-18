@@ -1,12 +1,32 @@
-## Go限流熔断降级
+# Go 限流、熔断与降级
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 10 课
+
+> **学习目标**　如何组合请求限速、超时与依赖故障保护？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 限流算法全景](#s01)
+- [02 · 令牌桶 vs 漏桶](#s02)
+- [03 · Go 限流实现](#s03)
+- [04 · 熔断器模式](#s04)
+- [05 · 降级策略](#s05)
+- [06 · 舱壁模式（Bulkhead）](#s06)
+- [07 · 自适应限流（Sentinel-Go 思路）](#s07)
+- [08 · 限流熔断降级组合使用](#s08)
+
+</details>
 
 > 在高并发系统中，**限流**保护服务不被突发流量压垮，**熔断**防止故障级联扩散，**降级**在资源不足时提供有损但可用的服务。这三者是微服务稳定性建设的核心手段。本文详细介绍各种限流算法、熔断器状态机、降级策略，以及 Go 语言中的具体实现。
 >
-> 相关主题：[[Day22-微服务通信与服务发现]] | [[Day25-Go缓存设计]] | [[Day04-context包]] | [[熔断与降级]]
+> **延伸阅读**　[Go 微服务通信与服务发现](Day22-微服务通信与服务发现.md) | [Go 缓存设计与并发回源](Day25-Go缓存设计.md) | [context 与任务取消](Day04-context包.md) | [熔断与降级](../分布式系统/熔断与降级.md)
 
 ---
 
-### 1. 限流算法全景
+<a id="s01"></a>
+
+## 01 · 限流算法全景
 
 ```mermaid
 graph LR
@@ -27,7 +47,9 @@ graph LR
 
 ---
 
-### 2. 令牌桶 vs 漏桶
+<a id="s02"></a>
+
+## 02 · 令牌桶 vs 漏桶
 
 ```mermaid
 graph TB
@@ -52,9 +74,11 @@ graph TB
 
 ---
 
-### 3. Go 限流实现
+<a id="s03"></a>
 
-#### 3.1 使用 golang.org/x/time/rate（令牌桶）
+## 03 · Go 限流实现
+
+### 使用 golang.org/x/time/rate（令牌桶）
 
 ```go
 package ratelimit
@@ -83,7 +107,7 @@ func RateLimitMiddleware(rps int, burst int) func(http.Handler) http.Handler {
 }
 ```
 
-#### 3.2 滑动窗口限流器
+### 滑动窗口限流器
 
 ```go
 package ratelimit
@@ -153,7 +177,9 @@ func (l *SlidingWindowLimiter) Allow() bool {
 
 ---
 
-### 4. 熔断器模式
+<a id="s04"></a>
+
+## 04 · 熔断器模式
 
 ```mermaid
 stateDiagram-v2
@@ -170,7 +196,7 @@ stateDiagram-v2
 | Open（打开） | 熔断状态 | 所有请求直接拒绝/走降级逻辑 |
 | Half-Open（半开） | 恢复探测 | 放行少量请求试探，成功则关闭，失败则继续熔断 |
 
-#### Go 实现熔断器（gobreaker）
+### Go 实现熔断器（gobreaker）
 
 ```go
 package main
@@ -226,7 +252,9 @@ func main() {
 
 ---
 
-### 5. 降级策略
+<a id="s05"></a>
+
+## 05 · 降级策略
 
 ```mermaid
 graph TD
@@ -275,7 +303,9 @@ func (s *DegradableService) GetUserInfo(ctx context.Context, userID string) (str
 
 ---
 
-### 6. 舱壁模式（Bulkhead）
+<a id="s06"></a>
+
+## 06 · 舱壁模式（Bulkhead）
 
 ```mermaid
 graph TB
@@ -318,7 +348,9 @@ func (b *Bulkhead) Execute(ctx context.Context, fn func() error) error {
 
 ---
 
-### 7. 自适应限流（Sentinel-Go 思路）
+<a id="s07"></a>
+
+## 07 · 自适应限流（Sentinel-Go 思路）
 
 ```mermaid
 graph LR
@@ -350,7 +382,9 @@ func adaptiveLimit(avgRT float64, maxConcurrency int) float64 {
 
 ---
 
-### 8. 限流熔断降级组合使用
+<a id="s08"></a>
+
+## 08 · 限流熔断降级组合使用
 
 ```mermaid
 graph TD
@@ -371,3 +405,7 @@ graph TD
 | 调用层 | 熔断器 | 防止故障扩散 |
 | 降级层 | 缓存/默认值 | 保证基本可用 |
 | 隔离层 | 舱壁 | 资源隔离 |
+
+---
+
+[← 上一篇 · Go 分布式事务与一致性](Day23-分布式事务与一致性.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go 缓存设计与并发回源 →](Day25-Go缓存设计.md)

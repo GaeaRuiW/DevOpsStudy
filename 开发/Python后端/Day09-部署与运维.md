@@ -1,11 +1,31 @@
-## 部署与运维 —— WSGI-ASGI / Gunicorn / Docker / K8s / 可观测性
+# Python Web 服务部署与运维
 
->
-> **关联主题**：[[Day04-并发编程]] · [[Day05-Web框架深度]] · [[Day06-ORM与数据库交互]] · [[Day07-API设计与认证鉴权]] · [[Linux基础]] · [[微服务架构]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 09 课
+
+> **学习目标**　根据请求特征选择 WSGI 或 ASGI 的部署方式。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · 应用服务器](#s02)
+- [03 · Python 打包与依赖管理](#s03)
+- [04 · Docker 容器化](#s04)
+- [05 · Kubernetes 部署](#s05)
+- [06 · 优雅停机深度](#s06)
+- [07 · 结构化日志](#s07)
+- [08 · Prometheus 指标埋点](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Python 线程、进程与 asyncio](Day04-并发编程.md) · [FastAPI、Django 与 Flask](Day05-Web框架深度.md) · [Python ORM 与数据库访问](Day06-ORM与数据库交互.md) · [REST API、认证与授权](Day07-API设计与认证鉴权.md) · [Linux基础](../../DevOps/操作系统/进程线程协程.md) · [微服务架构](../Go后端/Day22-微服务通信与服务发现.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph LR
@@ -39,12 +59,13 @@ graph LR
     style TRACE fill:#f39c12,stroke:#e67e22,color:#fff
 ```
 
-
 ---
 
-### 一、应用服务器
+<a id="s02"></a>
 
-#### 1. Gunicorn（WSGI）—— 预 Fork 多进程模型
+## 02 · 应用服务器
+
+### Gunicorn（WSGI）—— 预 Fork 多进程模型
 
 | Worker 类型 | 实现 | 适用场景 | 并发模型 |
 |------------|------|---------|---------|
@@ -76,7 +97,7 @@ loglevel = "info"
 
 **信号**：`SIGHUP`(reload) / `SIGTERM`(优雅停机, K8s 默认) / `SIGUSR2`(在线升级) / `SIGKILL`(强杀)。
 
-#### 2. Uvicorn（ASGI）
+### Uvicorn（ASGI）
 
 基于 `uvloop`（libuv 绑定，比标准 asyncio 快 2-4x）+ `httptools`（Node.js HTTP 解析器绑定）。
 
@@ -89,7 +110,7 @@ gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w 4 --bind 0.0.0.0:8000
 
 **为什么不单独用 Uvicorn？** 多进程管理简陋——没有 Worker 健康检查、没有 `max_requests`、没有成熟的信号处理。Gunicorn Master 提供进程监控 + 自动重启崩溃 Worker + 优雅停机。
 
-#### 3. 应用服务器对比
+### 应用服务器对比
 
 | 特性 | Gunicorn | Uvicorn | Daphne | Hypercorn |
 |------|----------|---------|--------|-----------|
@@ -99,7 +120,7 @@ gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w 4 --bind 0.0.0.0:8000
 | 进程管理 | ✅ 成熟 | ⚠️ 基础 | ⚠️ 基础 | ⚠️ 基础 |
 | 典型搭配 | Django/Flask | FastAPI | Django Channels | Quart |
 
-#### 4. 请求链路
+### 请求链路
 
 ```mermaid
 sequenceDiagram
@@ -118,9 +139,11 @@ sequenceDiagram
 
 ---
 
-### 二、Python 打包与依赖管理
+<a id="s03"></a>
 
-#### 1. 工具对比
+## 03 · Python 打包与依赖管理
+
+### 工具对比
 
 | 工具 | 锁文件 | 虚拟环境 | 速度 | 推荐场景 |
 |------|--------|---------|------|---------|
@@ -129,7 +152,7 @@ sequenceDiagram
 | `Poetry` | ✅ (`poetry.lock`) | ✅ | 中 | 中大型项目 |
 | `uv` | ✅ (`uv.lock`) | ✅ | 🚀 极快 | **新项目首选** |
 
-#### 2. 常用工具示例
+### 常用工具示例
 
 ```bash
 # pip-tools：精确锁定
@@ -144,7 +167,7 @@ uv init myproject && uv add fastapi sqlalchemy uvicorn
 uv lock && uv sync && uv run uvicorn app.main:app
 ```
 
-#### 3. pyproject.toml（PEP 621）
+### pyproject.toml（PEP 621）
 
 ```toml
 [project]
@@ -162,9 +185,11 @@ dev = ["pytest>=8.0", "ruff>=0.4", "mypy>=1.10"]
 
 ---
 
-### 三、Docker 容器化
+<a id="s04"></a>
 
-#### 1. 基础镜像选择
+## 04 · Docker 容器化
+
+### 基础镜像选择
 
 | 镜像 | 大小 | C 库 | 推荐 |
 |------|------|------|------|
@@ -174,7 +199,7 @@ dev = ["pytest>=8.0", "ruff>=0.4", "mypy>=1.10"]
 
 **为什么不用 alpine？** musl 与 glibc 不兼容 → `numpy`/`grpcio` 编译失败；无预编译 wheel → 构建慢 10x；DNS 行为差异 → K8s 服务发现可能出问题。slim 已经够小，省的 100MB 不值得踩坑。
 
-#### 2. 生产级 Dockerfile
+### 生产级 Dockerfile
 
 ```dockerfile
 # ====== 构建阶段 ======
@@ -206,7 +231,7 @@ CMD ["gunicorn", "app.main:app", "-k", "uvicorn.workers.UvicornWorker", \
 
 **构建要点**：① 先 COPY requirements → pip install → 再 COPY 源码（利用层缓存）；② 多阶段：builder 装依赖（需 gcc），production 只拷贝虚拟环境；③ `.dockerignore` 排除 `__pycache__/`, `.venv/`, `.git/`。
 
-#### 3. Docker Compose 开发环境
+### Docker Compose 开发环境
 
 ```yaml
 version: "3.9"
@@ -236,9 +261,11 @@ services:
 
 ---
 
-### 四、Kubernetes 部署
+<a id="s05"></a>
 
-#### 1. Deployment + Service + Probe
+## 05 · Kubernetes 部署
+
+### Deployment + Service + Probe
 
 ```yaml
 apiVersion: apps/v1
@@ -287,7 +314,7 @@ spec:
   ports: [{ port: 80, targetPort: 8000 }]
 ```
 
-#### 2. Probe 要点
+### Probe 要点
 
 | 探针 | 失败后果 | 实现建议 |
 |------|---------|---------|
@@ -315,7 +342,7 @@ async def readiness():
         return JSONResponse(status_code=503, content={"error": str(e)})
 ```
 
-#### 3. HPA 自动扩缩
+### HPA 自动扩缩
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -336,9 +363,11 @@ spec:
 
 ---
 
-### 五、优雅停机深度
+<a id="s06"></a>
 
-#### 1. 全链路时序
+## 06 · 优雅停机深度
+
+### 全链路时序
 
 ```mermaid
 sequenceDiagram
@@ -359,7 +388,7 @@ sequenceDiagram
 
 **为什么 preStop sleep 5？** SIGTERM 和 Endpoints 更新**并行**发生。如果应用立刻退出但 Endpoints 还没传播 → 流量仍打进来 → **502**。
 
-#### 2. Python 信号处理
+### Python 信号处理
 
 ```python
 from contextlib import asynccontextmanager
@@ -399,9 +428,11 @@ async def background_worker():
 
 ---
 
-### 六、结构化日志
+<a id="s07"></a>
 
-#### 1. 为什么结构化？
+## 07 · 结构化日志
+
+### 为什么结构化？
 
 ```text
 # ❌ 非结构化 → 正则解析噩梦
@@ -412,7 +443,7 @@ async def background_worker():
  "user_id":12345,"ip":"192.168.1.1","request_id":"abc-123"}
 ```
 
-#### 2. Python logging 架构
+### Python logging 架构
 
 ```mermaid
 graph LR
@@ -425,7 +456,7 @@ graph LR
     style FMT fill:#9b59b6,stroke:#8e44ad,color:#fff
 ```
 
-#### 3. structlog + request_id 中间件
+### structlog + request_id 中间件
 
 ```python
 # app/logging_config.py
@@ -477,9 +508,11 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
 ---
 
-### 七、Prometheus 指标埋点
+<a id="s08"></a>
 
-#### 1. 四种指标类型
+## 08 · Prometheus 指标埋点
+
+### 四种指标类型
 
 | 类型 | 语义 | 示例 | 查询 |
 |------|-----|------|------|
@@ -488,7 +521,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 | **Histogram** | 值分布（分桶） | 请求延迟 | `histogram_quantile(0.95, ...)` |
 | **Summary** | 客户端分位数 | 类似 Histogram | ⚠️ 不可跨实例聚合，不推荐 |
 
-#### 2. FastAPI Prometheus 中间件
+### FastAPI Prometheus 中间件
 
 ```python
 from prometheus_client import Counter, Histogram, Gauge, generate_latest
@@ -532,7 +565,7 @@ async def metrics():
     return Response(content=generate_latest(), media_type="text/plain")
 ```
 
-#### 3. 常用 PromQL
+### 常用 PromQL
 
 ```promql
 rate(http_requests_total[5m])                                          # QPS
@@ -543,11 +576,13 @@ sum(rate(http_requests_total{status_code=~"5.."}[5m]))
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```text
 部署与运维
-├── 应用服务器                     → [[WSGI/ASGI 协议]]
+├── 应用服务器                     → WSGI/ASGI 协议
 │   ├── Gunicorn                  → Master-Worker / sync / gthread / gevent
 │   │   ├── 关键参数               → workers / timeout / max_requests
 │   │   └── 信号处理               → SIGHUP / SIGTERM / SIGUSR2
@@ -555,36 +590,40 @@ sum(rate(http_requests_total{status_code=~"5.."}[5m]))
 │   │   └── 生产部署               → Gunicorn + UvicornWorker
 │   └── 对比                      → Gunicorn vs Uvicorn vs Daphne vs Hypercorn
 │
-├── 打包与依赖                     → [[Python 工程化]]
+├── 打包与依赖                     → Python 工程化
 │   ├── pip / pip-tools / Poetry  → 传统 → 现代
 │   ├── uv                       → Rust 极速，新项目首选
 │   └── pyproject.toml            → PEP 621 标准
 │
-├── Docker 容器化                  → [[容器技术]]
+├── Docker 容器化                  → 容器技术
 │   ├── 基础镜像                   → slim 首选 / alpine 慎用
 │   ├── 多阶段构建                 → builder → production
 │   └── Docker Compose            → 开发环境编排
 │
-├── Kubernetes                    → [[K8s 核心概念]]
+├── Kubernetes                    → K8s 核心概念
 │   ├── Deployment                → replicas / strategy / resources
 │   ├── Probe 探针                 → startup / liveness / readiness
 │   └── HPA                      → CPU / Memory 自动扩缩
 │
-├── 优雅停机                       → [[高可用架构]]
+├── 优雅停机                       → 高可用架构
 │   ├── 全链路                    → SIGTERM → preStop → drain → 退出
 │   └── Python 实现               → lifespan / signal handler
 │
-├── 结构化日志                     → [[可观测性]]
+├── 结构化日志                     → 可观测性
 │   ├── structlog                 → JSON + contextvars
 │   └── request_id 追踪           → 中间件注入
 │
-├── Prometheus 指标                → [[监控告警]]
+├── Prometheus 指标                → 监控告警
 │   ├── 四种类型                   → Counter / Gauge / Histogram / Summary
 │   └── FastAPI 中间件             → RED 指标自动采集
 │
 └── 关联
-    ├── [[Day04-并发编程]]          → asyncio / 多进程
-    ├── [[Day05-Web框架深度]]       → WSGI/ASGI 协议
-    ├── [[Day06-ORM与数据库交互]]   → 连接池 / 健康检查
-    └── [[Day07-API设计与认证鉴权]] → 中间件 / 安全
+    ├── 并发编程          → asyncio / 多进程
+    ├── Web框架深度       → WSGI/ASGI 协议
+    ├── ORM与数据库交互   → 连接池 / 健康检查
+    └── API设计与认证鉴权 → 中间件 / 安全
 ```
+
+---
+
+[← 上一篇 · pytest、Mock 与代码质量](Day08-测试与代码质量.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · Python 设计模式与异步任务 →](Day10-设计模式与系统设计.md)

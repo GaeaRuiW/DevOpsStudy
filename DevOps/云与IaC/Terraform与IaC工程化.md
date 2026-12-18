@@ -1,10 +1,33 @@
-## Terraform 与 IaC 工程化 —— 状态管理 / 多环境架构 / 测试 / 安全左移
+# Terraform 状态与多环境管理
 
-> **关联主题**：[[Ansible自动化运维]] · [[AWS核心服务与EKS基础]] · [[安全治理与合规]] · [[成本优化与资源管理]] · [[CICD]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [12 云基础设施与自动化](../../CATALOG.md#unit-12) · 第 03 课
+
+> **学习目标**　如何识别配置漂移并避免多人并发修改同一状态？
+
+<details>
+<summary>本篇目录 · 11 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · IaC 本质与 Terraform 工作流](#s02)
+- [03 · State 管理与远程后端](#s03)
+- [04 · Module 设计与多环境管理](#s04)
+- [05 · Drift 检测与修复](#s05)
+- [06 · State 迁移与灾难恢复](#s06)
+- [07 · 跨账户与跨区域架构](#s07)
+- [08 · Secret 安全与测试质量体系](#s08)
+- [09 · Infracost 成本估算与大规模运维](#s09)
+- [10 · Terraform 与 Helm/Kustomize/Ansible 的边界](#s10)
+- [11 · 知识地图](#s11)
+
+</details>
+
+> **延伸阅读**　[Ansible自动化运维](Ansible自动化运维.md) · [AWS核心服务与EKS基础](AWS核心服务与EKS基础.md) · [安全治理与合规](../CICD/安全治理与合规.md) · [成本优化与资源管理](成本优化与资源管理.md) · [CICD](../CICD/DAG流水线与质量门禁.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph LR
@@ -59,7 +82,9 @@ graph LR
 
 ---
 
-### 一、IaC 本质与 Terraform 工作流
+<a id="s02"></a>
+
+## 02 · IaC 本质与 Terraform 工作流
 
 Infrastructure as Code 的核心不是某个工具，而是三件事：
 
@@ -71,7 +96,7 @@ Infrastructure as Code 的核心不是某个工具，而是三件事：
 
 > ⚠️ IaC 不是为了少点几下控制台，而是为了让基础设施变得**可复现、可审计、可回滚、可 Review**。
 
-#### 核心命令
+### 核心命令
 
 ```bash
 terraform init        # 初始化 provider、module、backend
@@ -91,7 +116,7 @@ terraform destroy     # 删除所有管理资源（⚠️ 高危）
 | `apply` | 执行变更，更新 state | 生产环境应带审批 |
 | `destroy` | 删除资源 | 💀 生产慎用，需二次确认 |
 
-#### 典型 CI 流程
+### 典型 CI 流程
 
 ```text
 PR 创建
@@ -108,9 +133,11 @@ PR 创建
 
 ---
 
-### 二、State 管理与远程后端
+<a id="s03"></a>
 
-#### 1. State 的本质
+## 03 · State 管理与远程后端
+
+### State 的本质
 
 Terraform state 记录的是 **HCL 资源地址 → 真实云资源 ID** 的映射：
 
@@ -131,7 +158,7 @@ aws_iam_role.eks     →  arn:aws:iam::123456:role/eks-role
 
 > 💀 **铁律**：生产环境**必须**用 remote backend，**必须**开启 state lock。
 
-#### 2. S3 + DynamoDB 经典方案
+### S3 + DynamoDB 经典方案
 
 ```hcl
 terraform {
@@ -153,7 +180,7 @@ terraform {
 | DynamoDB table | state lock，防止并发 apply | ✅ |
 | S3 bucket policy | 限制访问权限 | ✅ |
 
-#### 3. State Lock 工作原理
+### State Lock 工作原理
 
 ```text
 A 获取 lock → apply → 更新 state → 释放 lock
@@ -164,9 +191,11 @@ B 等待或报错 → 重新 plan → 基于最新 state 变更 ✅
 
 ---
 
-### 三、Module 设计与多环境管理
+<a id="s04"></a>
 
-#### 1. 目录结构
+## 04 · Module 设计与多环境管理
+
+### 目录结构
 
 ```text
 modules/
@@ -181,7 +210,7 @@ environments/
     main.tf / backend.tf / terraform.tfvars
 ```
 
-#### 2. Module 调用
+### Module 调用
 
 ```hcl
 module "vpc" {
@@ -208,7 +237,7 @@ module "eks" {
 | **版本锁定** | 生产不要直接引用 main 分支，用 Git tag |
 | **封装细节** | 对外暴露稳定接口，内部实现可演进 |
 
-#### 3. Workspace vs 目录隔离
+### Workspace vs 目录隔离
 
 ```mermaid
 graph TB
@@ -237,7 +266,9 @@ graph TB
 
 ---
 
-### 四、Drift 检测与修复
+<a id="s05"></a>
+
+## 05 · Drift 检测与修复
 
 **Drift** = 线上真实状态和 Git 代码不一致。典型场景：有人在 AWS Console 手工把 Security Group 开了 `0.0.0.0/0`，但 Git 里还是只允许示例 VPN CIDR。
 
@@ -258,9 +289,11 @@ terraform plan
 
 ---
 
-### 五、State 迁移与灾难恢复
+<a id="s06"></a>
 
-#### 1. State 迁移决策树
+## 06 · State 迁移与灾难恢复
+
+### State 迁移决策树
 
 ```mermaid
 graph TD
@@ -279,7 +312,7 @@ graph TD
     style PLAN fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-#### 2. 常用操作
+### 常用操作
 
 ```bash
 # 📦 备份（任何操作前必做！）
@@ -301,7 +334,7 @@ terraform state list
 terraform state show 'aws_instance.web'
 ```
 
-#### 3. Local → Remote 迁移
+### Local → Remote 迁移
 
 ```bash
 # 1. backend.tf 添加 S3 backend 配置
@@ -312,7 +345,7 @@ terraform plan   # 应显示 No changes
 # 4. 删除本地 terraform.tfstate
 ```
 
-#### 4. 大 State 拆分
+### 大 State 拆分
 
 ```bash
 # 原项目 infra/ 管理 VPC + EKS + RDS，拆成 network/ + compute/ + data/
@@ -327,7 +360,7 @@ cd infra/ && terraform state rm 'aws_vpc.main'
 # 各项目 plan 确认 No changes
 ```
 
-#### 5. 灾难恢复
+### 灾难恢复
 
 | 场景 | 恢复方式 |
 |------|----------|
@@ -340,9 +373,11 @@ cd infra/ && terraform state rm 'aws_vpc.main'
 
 ---
 
-### 六、跨账户与跨区域架构
+<a id="s07"></a>
 
-#### 1. Provider Alias 多账户
+## 07 · 跨账户与跨区域架构
+
+### Provider Alias 多账户
 
 ```hcl
 provider "aws" {
@@ -371,7 +406,7 @@ resource "aws_s3_bucket" "security_logs" {
 }
 ```
 
-#### 2. 跨账户 Data Source
+### 跨账户 Data Source
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -383,7 +418,7 @@ data "aws_vpc" "shared" {
 }
 ```
 
-#### 3. 多区域 DR
+### 多区域 DR
 
 | 策略 | 主区域 | DR 区域 | 切换时间 |
 |------|--------|---------|---------|
@@ -395,9 +430,11 @@ data "aws_vpc" "shared" {
 
 ---
 
-### 七、Secret 安全与测试质量体系
+<a id="s08"></a>
 
-#### 1. Secret 不能裸写
+## 08 · Secret 安全与测试质量体系
+
+### Secret 不能裸写
 
 ```hcl
 # ❌ 绝对禁止
@@ -428,7 +465,7 @@ resource "aws_db_instance" "main" {
 
 > ⚠️ `sensitive = true` **只是**避免 CLI 明文展示，**不代表** state 里没有值。
 
-#### 2. 测试金字塔
+### 测试金字塔
 
 | 层级 | 工具 | 速度 | 覆盖范围 |
 |------|------|------|---------|
@@ -437,7 +474,7 @@ resource "aws_db_instance" "main" {
 | **集成测试** | Terratest (Go) | 慢（真实部署） | 端到端验证 |
 | **策略检查** | OPA/Rego、Sentinel、Checkov | ⚡ 秒级 | 合规策略 |
 
-#### 3. Pre-commit Hooks
+### Pre-commit Hooks
 
 ```yaml
 # .pre-commit-config.yaml
@@ -452,7 +489,7 @@ repos:
         args: ['--args=--framework terraform']
 ```
 
-#### 4. tfsec / Checkov 安全扫描
+### tfsec / Checkov 安全扫描
 
 ```bash
 tfsec .         # 安全扫描
@@ -468,7 +505,7 @@ resource "aws_s3_bucket" "public_assets" {
 }
 ```
 
-#### 5. Terratest 集成测试（Go）
+### Terratest 集成测试（Go）
 
 ```go
 package test
@@ -500,7 +537,7 @@ func TestVpcModule(t *testing.T) {
 
 > ⚠️ Terratest **真实创建云资源**，CI 中需要独立的测试 AWS 账户。
 
-#### 6. 测试工具对比
+### 测试工具对比
 
 | 工具 | 语言 | 真实部署？ | 适用场景 |
 |------|------|-----------|---------|
@@ -514,9 +551,11 @@ func TestVpcModule(t *testing.T) {
 
 ---
 
-### 八、Infracost 成本估算与大规模运维
+<a id="s09"></a>
 
-#### 1. Infracost CI 集成
+## 09 · Infracost 成本估算与大规模运维
+
+### Infracost CI 集成
 
 ```yaml
 # .github/workflows/infracost.yml
@@ -544,7 +583,7 @@ jobs:
 
 > 🔑 Infracost 让成本审查变成 PR Review 的一部分——PR Comment 直接展示资源维度的月成本变化，实现 **FinOps 左移**。
 
-#### 2. 管理工具对比
+### 管理工具对比
 
 | 工具 | 定位 | 优势 | 劣势 |
 |------|------|------|------|
@@ -553,7 +592,7 @@ jobs:
 | **Atlantis** | PR 自动化 | PR 触发 plan/apply、lock | 需自建服务 |
 | **Terraform Cloud** | SaaS 平台 | 远程执行、Sentinel | 收费、lock-in |
 
-#### 3. Terragrunt DRY
+### Terragrunt DRY
 
 ```hcl
 # terragrunt.hcl（根目录）— 所有环境共享
@@ -576,7 +615,7 @@ terraform { source = "../../../modules/vpc" }
 inputs = { name = "prod", cidr_block = "10.0.0.0/16" }
 ```
 
-#### 4. Blast Radius 控制
+### Blast Radius 控制
 
 | 策略 | 说明 |
 |------|------|
@@ -593,7 +632,7 @@ resource "aws_rds_instance" "main" {
 }
 ```
 
-#### 5. Monorepo vs Polyrepo
+### Monorepo vs Polyrepo
 
 | 维度 | Monorepo | Polyrepo |
 |------|----------|----------|
@@ -604,7 +643,9 @@ resource "aws_rds_instance" "main" {
 
 ---
 
-### 九、Terraform 与 Helm/Kustomize/Ansible 的边界
+<a id="s10"></a>
+
+## 10 · Terraform 与 Helm/Kustomize/Ansible 的边界
 
 | 层次 | 推荐工具 | 典型资源 |
 |------|----------|---------|
@@ -624,50 +665,56 @@ resource "aws_rds_instance" "main" {
 
 ---
 
-### 十二、知识地图
+<a id="s11"></a>
+
+## 11 · 知识地图
 
 ```
 Terraform 与 IaC
-├── IaC 本质 [[Ansible自动化运维]]
+├── IaC 本质 Ansible自动化运维
 │   ├── 声明式 vs 过程式
 │   ├── 版本化 + 审计
 │   └── 自动收敛 vs 手工运维
-├── 工作流与 CI [[CICD]]
+├── 工作流与 CI CICD
 │   ├── init → fmt → validate → plan → apply
 │   ├── PR 驱动的审批流
 │   └── Atlantis / Terraform Cloud
-├── State 管理 [[AWS核心服务与EKS基础]]
+├── State 管理 AWS核心服务与EKS基础
 │   ├── Remote Backend (S3 + DynamoDB)
 │   ├── State Lock 防并发
 │   ├── State 迁移 (mv / import / split)
 │   └── 灾难恢复 (versioning / backup)
-├── Module 与多环境 [[扩展模式与配置管理]]
+├── Module 与多环境 扩展模式与配置管理
 │   ├── Module 设计原则
 │   ├── 目录隔离 vs Workspace
 │   └── Terragrunt DRY
-├── 跨账户架构 [[AWS核心服务与EKS基础]]
+├── 跨账户架构 AWS核心服务与EKS基础
 │   ├── Provider Alias + assume_role
 │   ├── 多区域 DR
 │   └── Data Source 跨账户引用
-├── 测试与质量 [[DevSecOps供应链安全]]
+├── 测试与质量 DevSecOps供应链安全
 │   ├── tfsec / Checkov 安全扫描
 │   ├── OPA / Sentinel Policy-as-Code
 │   ├── Terratest 集成测试 (Go)
 │   └── Pre-commit Hooks
-├── 成本估算 [[成本优化与资源管理]]
+├── 成本估算 成本优化与资源管理
 │   ├── Infracost CI 集成
 │   └── Cost Policy 门禁
-├── 安全 [[安全治理与合规]]
+├── 安全 安全治理与合规
 │   ├── Secret 不裸写 (Vault / SOPS)
 │   ├── sensitive 标记
 │   └── State 加密 + 访问控制
-├── Drift 防治 [[GitOps与ArgoCD深度]]
+├── Drift 防治 GitOps与ArgoCD深度
 │   ├── plan 检测 + 定时巡检
 │   ├── import 导入孤儿资源
 │   └── 代码回写 = 单一真相源
-└── 工具边界 [[Ansible自动化运维]]
+└── 工具边界 Ansible自动化运维
     ├── Terraform = 创建云资源
     ├── Ansible = 配置机器内部
     ├── Helm/Kustomize = K8s 应用
     └── ArgoCD = GitOps 交付
 ```
+
+---
+
+[← 上一篇 · AWS 网络、身份管理与 EKS](AWS核心服务与EKS基础.md) · [本单元目录](../../CATALOG.md#unit-12) · [下一篇 · Ansible 自动化配置管理 →](Ansible自动化运维.md)

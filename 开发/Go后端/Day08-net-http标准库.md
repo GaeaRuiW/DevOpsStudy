@@ -1,10 +1,31 @@
-## net/http 标准库深度解析
+# net/http 请求处理与连接复用
 
-> Go 的 `net/http` 是构建 HTTP 服务的基石，无需任何第三方依赖即可搭建高性能 Web 服务。理解其底层架构是掌握 [[Day09-Gin框架实战]] 等上层框架的前提，同时与 [[Day10-gRPC与Protobuf]] 的 HTTP/2 传输层紧密关联。每个请求由独立 goroutine 处理，涉及 [[Day01-goroutine与GMP调度]] 的核心知识。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [17 Go 服务开发与部署](../../CATALOG.md#unit-17) · 第 01 课
+
+> **学习目标**　一次 HTTP 请求怎样从监听端口到达 Handler？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 核心架构概览](#s01)
+- [02 · 三大核心接口](#s02)
+- [03 · 请求生命周期](#s03)
+- [04 · DefaultServeMux vs 自定义 Mux](#s04)
+- [05 · 中间件模式（HandlerFunc 链）](#s05)
+- [06 · http.Client 配置详解](#s06)
+- [07 · 常见陷阱与最佳实践](#s07)
+- [08 · 优雅关闭（Graceful Shutdown）](#s08)
+- [09 · 请求并发处理模型](#s09)
+
+</details>
+
+> Go 的 `net/http` 是构建 HTTP 服务的基石，无需任何第三方依赖即可搭建高性能 Web 服务。理解其底层架构是掌握 [Gin 路由与中间件](Day09-Gin框架实战.md) 等上层框架的前提，同时与 [gRPC 与 Protobuf 接口设计](Day10-gRPC与Protobuf.md) 的 HTTP/2 传输层紧密关联。每个请求由独立 goroutine 处理，涉及 [goroutine 与 GMP 调度模型](Day01-goroutine与GMP调度.md) 的核心知识。
 
 ---
 
-### 一、核心架构概览
+<a id="s01"></a>
+
+## 01 · 核心架构概览
 
 ```mermaid
 graph TB
@@ -21,7 +42,9 @@ graph TB
     end
 ```
 
-### 二、三大核心接口
+<a id="s02"></a>
+
+## 02 · 三大核心接口
 
 | 接口/类型 | 定义 | 作用 |
 |-----------|------|------|
@@ -31,7 +54,9 @@ graph TB
 | `ResponseWriter` | 接口 | 构建 HTTP 响应（Header/Body/StatusCode） |
 | `Server` | 结构体 | 配置监听地址、超时、TLS 等 |
 
-### 三、请求生命周期
+<a id="s03"></a>
+
+## 03 · 请求生命周期
 
 ```mermaid
 sequenceDiagram
@@ -53,7 +78,9 @@ sequenceDiagram
     Note over G: Keep-Alive 时循环处理下一个请求
 ```
 
-### 四、DefaultServeMux vs 自定义 Mux
+<a id="s04"></a>
+
+## 04 · DefaultServeMux vs 自定义 Mux
 
 ```go
 // ========== 方式一：DefaultServeMux（不推荐用于生产） ==========
@@ -89,7 +116,9 @@ func helloHandler(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-### 五、中间件模式（HandlerFunc 链）
+<a id="s05"></a>
+
+## 05 · 中间件模式（HandlerFunc 链）
 
 ```go
 // 中间件本质：接收 Handler，返回新的 Handler
@@ -141,7 +170,9 @@ func main() {
 }
 ```
 
-### 六、http.Client 配置详解
+<a id="s06"></a>
+
+## 06 · http.Client 配置详解
 
 ```go
 // ========== 生产级 HTTP 客户端配置 ==========
@@ -181,7 +212,9 @@ func NewHTTPClient() *http.Client {
 | `IdleConnTimeout` | 90s | 60-90s | 空闲连接存活时间 |
 | `MaxIdleConnsPerHost` | 2 | 10-50 | 默认值太小，高并发必须调大 |
 
-### 七、常见陷阱与最佳实践
+<a id="s07"></a>
+
+## 07 · 常见陷阱与最佳实践
 
 ```go
 // ========== 陷阱一：不关闭 Response Body 导致连接泄漏 ==========
@@ -230,7 +263,9 @@ server := &http.Server{
 }
 ```
 
-### 八、优雅关闭（Graceful Shutdown）
+<a id="s08"></a>
+
+## 08 · 优雅关闭（Graceful Shutdown）
 
 ```go
 func main() {
@@ -267,7 +302,9 @@ func main() {
 }
 ```
 
-### 九、请求并发处理模型
+<a id="s09"></a>
+
+## 09 · 请求并发处理模型
 
 ```mermaid
 graph LR
@@ -285,3 +322,7 @@ graph LR
     style C fill:#bbf,stroke:#333
     style D fill:#bbf,stroke:#333
 ```
+
+---
+
+[← 上一篇 · slice、map 与底层存储](Day07-slice与map底层.md) · [本单元目录](../../CATALOG.md#unit-17) · [下一篇 · Gin 路由与中间件 →](Day09-Gin框架实战.md)

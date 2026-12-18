@@ -1,12 +1,34 @@
-## DAG 流水线编排引擎 —— Tekton / Argo Workflows 与质量门禁
+# DAG 流水线与质量门禁
 
-> **DevOps 核心知识点**：传统 Jenkins 串行 Pipeline 为什么慢？DAG 编排的核心优势是什么？Tekton 和 Argo Workflows 怎么选？质量门禁（Lint / 单测 / SonarQube）如何集成到流水线？GitHub Actions 的 matrix build 怎么用？镜像 Tag 策略怎么设计？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [10 持续集成与交付](../../CATALOG.md#unit-10) · 第 01 课
+
+> **学习目标**　哪些构建步骤可以并行，哪些检查必须阻断发布？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 传统串行 CI 的瓶颈——为什么需要 DAG？](#s01)
+- [02 · DAG 编排原理](#s02)
+- [03 · Tekton 架构深度](#s03)
+- [04 · Argo Workflows 架构深度](#s04)
+- [05 · Tekton vs Argo Workflows 选型对比](#s05)
+- [06 · 质量门禁三件套](#s06)
+- [07 · GitHub Actions 实战](#s07)
+- [08 · 构建加速](#s08)
+- [09 · 制品管理——Harbor 与镜像晋级流程](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **思考题**　传统 Jenkins 串行 Pipeline 为什么慢？DAG 编排的核心优势是什么？Tekton 和 Argo Workflows 怎么选？质量门禁（Lint / 单测 / SonarQube）如何集成到流水线？GitHub Actions 的 matrix build 怎么用？镜像 Tag 策略怎么设计？
 >
-> **关联主题**：CI 产出的镜像如何安全发布到集群？——详见 [[GitOps与ArgoCD深度]]。构建阶段的 multi-stage 和镜像分层回顾 [[Docker 镜像与容器生命周期]]。流水线触发的部署策略参考 [[发布策略与资源管理]]。
+> **延伸阅读**　CI 产出的镜像如何安全发布到集群？——详见 [GitOps与ArgoCD深度](GitOps与ArgoCD深度.md)。构建阶段的 multi-stage 和镜像分层回顾 [Docker 镜像与容器生命周期](../容器/Docker%20镜像与容器生命周期.md)。流水线触发的部署策略参考 [发布策略与资源管理](../kubernetes/发布策略与资源管理.md)。
 
 ---
 
-### 一、传统串行 CI 的瓶颈——为什么需要 DAG？
+<a id="s01"></a>
+
+## 01 · 传统串行 CI 的瓶颈——为什么需要 DAG？
 
 一个典型的 Jenkins 串行 Pipeline 长这样：
 
@@ -28,7 +50,9 @@ build（2min）→ lint（1min）→ unit-test（3min）→ scan（2min）→ pu
 
 ---
 
-### 二、DAG 编排原理
+<a id="s02"></a>
+
+## 02 · DAG 编排原理
 
 DAG（Directed Acyclic Graph，有向无环图）：任务是节点，依赖关系是边。**没有入边的节点可以立即并行执行**。
 
@@ -75,11 +99,13 @@ graph LR
 
 ---
 
-### 三、Tekton 架构深度
+<a id="s03"></a>
+
+## 03 · Tekton 架构深度
 
 Tekton 是 Kubernetes 原生的 CI/CD 框架，所有概念都映射为 K8s CRD。
 
-#### 1. 四层模型：Step → Task → Pipeline → PipelineRun
+### 四层模型：Step → Task → Pipeline → PipelineRun
 
 | 层级 | K8s 映射 | 说明 | 类比 |
 |------|---------|------|------|
@@ -90,7 +116,7 @@ Tekton 是 Kubernetes 原生的 CI/CD 框架，所有概念都映射为 K8s CRD�
 
 > **核心设计**：每个 Task 是独立 Pod——天然获得 K8s 的**资源隔离**（CPU/MEM limits）和**可调度性**（Node 亲和、容忍）。Task 失败不影响其他 Task 的 Pod。
 
-#### 2. TaskRun 如何利用 K8s Pod Lifecycle
+### TaskRun 如何利用 K8s Pod Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -107,7 +133,7 @@ sequenceDiagram
     API -->> PR: 6. 更新 TaskRun 状态<br/>触发下游 Task
 ```
 
-#### 3. Workspace 共享机制
+### Workspace 共享机制
 
 | Workspace 类型 | 底层实现 | 适用场景 |
 |---------------|---------|---------|
@@ -115,7 +141,7 @@ sequenceDiagram
 | **emptyDir** | Pod 内临时卷 | 同一 Task 内多 Step 共享 |
 | **ConfigMap / Secret** | K8s 原生资源 | 注入配置文件、凭证 |
 
-#### 4. 完整 Pipeline YAML 示例
+### 完整 Pipeline YAML 示例
 
 ```yaml
 apiVersion: tekton.dev/v1
@@ -178,7 +204,7 @@ spec:
         - { name: source, workspace: shared-workspace }
 ```
 
-#### 5. Tekton Triggers —— 从 Git Push 到自动触发
+### Tekton Triggers —— 从 Git Push 到自动触发
 
 ```mermaid
 graph LR
@@ -193,11 +219,13 @@ graph LR
 
 ---
 
-### 四、Argo Workflows 架构深度
+<a id="s04"></a>
 
-Argo Workflows 是通用 K8s 工作流引擎，不仅用于 CI/CD，还广泛用于数据处理、[[千卡AI训练集群调度|ML Pipeline]]。
+## 04 · Argo Workflows 架构深度
 
-#### 1. 核心概念
+Argo Workflows 是通用 K8s 工作流引擎，不仅用于 CI/CD，还广泛用于数据处理、[ML Pipeline](../系统设计/千卡AI训练集群调度.md)。
+
+### 核心概念
 
 | 概念 | 说明 |
 |------|------|
@@ -206,7 +234,7 @@ Argo Workflows 是通用 K8s 工作流引擎，不仅用于 CI/CD，还广泛用
 | **Steps Template** | 用嵌套列表声明步骤——同一层级并行，不同层级串行 |
 | **Artifact** | 任务间传递文件（通过 S3/MinIO/GCS） |
 
-#### 2. DAG Workflow YAML 示例（核心部分）
+### DAG Workflow YAML 示例（核心部分）
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -257,7 +285,7 @@ spec:
         args: ["--dockerfile=Dockerfile", "--destination={{workflow.parameters.image}}:{{workflow.uid}}"]
 ```
 
-#### 3. 条件分支、重试与超时
+### 条件分支、重试与超时
 
 | 机制 | 配置 | 适用场景 |
 |------|------|---------|
@@ -268,7 +296,9 @@ spec:
 
 ---
 
-### 五、Tekton vs Argo Workflows 选型对比
+<a id="s05"></a>
+
+## 05 · Tekton vs Argo Workflows 选型对比
 
 | 维度 | Tekton | Argo Workflows |
 |------|--------|---------------|
@@ -285,11 +315,13 @@ spec:
 
 ---
 
-### 六、质量门禁三件套
+<a id="s06"></a>
+
+## 06 · 质量门禁三件套
 
 质量门禁的核心理念：**问题发现得越早，修复成本越低**。Lint 在秒级拦截，单测在分钟级拦截，SonarQube 在 PR 级拦截。
 
-#### 1. Lint —— 第一道防线（秒级反馈）
+### Lint —— 第一道防线（秒级反馈）
 
 | 语言/场景 | Lint 工具 | 拦截什么 |
 |----------|----------|---------|
@@ -297,9 +329,9 @@ spec:
 | JS/TS | `ESLint` + `Prettier` | 代码风格、类型问题 |
 | Python | `ruff` / `flake8` | PEP 8 风格、import 顺序 |
 | Dockerfile | `hadolint` | 不安全基础镜像、缺少 `--no-cache` |
-| YAML/Helm | `yamllint` + `helm lint` | YAML 格式、[[扩展模式与配置管理|Helm]] 模板语法 |
+| YAML/Helm | `yamllint` + `helm lint` | YAML 格式、[Helm](../kubernetes/扩展模式与配置管理.md) 模板语法 |
 
-#### 2. 单元测试 —— 第二道防线（分钟级反馈）
+### 单元测试 —— 第二道防线（分钟级反馈）
 
 ```yaml
 # Tekton Task：Go 单元测试 + 覆盖率阈值
@@ -326,7 +358,7 @@ spec:
         fi
 ```
 
-#### 3. SonarQube —— 第三道防线（PR 级深度分析）
+### SonarQube —— 第三道防线（PR 级深度分析）
 
 SonarQube 做的不是格式检查，而是**静态应用安全测试（SAST）**和**代码质量深度分析**：
 
@@ -342,9 +374,11 @@ SonarQube 做的不是格式检查，而是**静态应用安全测试（SAST）*
 
 ---
 
-### 七、GitHub Actions 实战
+<a id="s07"></a>
 
-#### 1. 完整 `.github/workflows/ci.yml` 示例
+## 07 · GitHub Actions 实战
+
+### 完整 `.github/workflows/ci.yml` 示例
 
 ```yaml
 name: CI Pipeline
@@ -427,25 +461,27 @@ jobs:
         env: { SONAR_TOKEN: '${{ secrets.SONAR_TOKEN }}' }
 ```
 
-#### 2. GitHub Actions 关键特性
+### GitHub Actions 关键特性
 
 | 特性 | 作用 | 为什么重要 |
 |------|------|----------|
 | **matrix build** | 多维度并行测试（Go 版本、OS） | 一次 PR 覆盖所有兼容性 |
 | **cache action** | 缓存 node_modules / Go modules | 跳过重复下载，节省 2-5 分钟 |
 | **`needs` 关键字** | 声明 job 间依赖，构成 DAG | lint+test 并行 → build → scan |
-| **OIDC 联合身份** | 无需长期密钥，临时 Token 访问云资源 | 安全最佳实践（参考 [[安全与可观测性]]） |
+| **OIDC 联合身份** | 无需长期密钥，临时 Token 访问云资源 | 安全最佳实践（参考 [安全与可观测性](../kubernetes/安全与可观测性.md)） |
 | **Artifacts** | job 间传递文件（覆盖率报告等） | 跨 job 共享产物 |
 
 ---
 
-### 八、构建加速
+<a id="s08"></a>
+
+## 08 · 构建加速
 
 | 加速手段 | 原理 | 效果 |
 |---------|------|------|
 | **BuildKit 并行构建** | Dockerfile 无依赖指令并行执行 | 构建减少 30-50% |
 | **`--mount=type=cache`** | 缓存 `/go/pkg/mod` 等下载目录 | 跳过重复下载 |
-| **multi-stage build** | 构建阶段用完即丢，最终仅含运行时 | 体积减少 50-90%（回顾 [[Docker 镜像与容器生命周期]]） |
+| **multi-stage build** | 构建阶段用完即丢，最终仅含运行时 | 体积减少 50-90%（回顾 [Docker 镜像与容器生命周期](../容器/Docker%20镜像与容器生命周期.md)） |
 | **Kaniko** | 无需 Docker daemon，Pod 内构建 | K8s 环境安全构建 |
 | **GHA Cache** | `cache-from: type=gha` | 增量构建秒级完成 |
 
@@ -466,19 +502,21 @@ ENTRYPOINT ["/server"]
 
 ---
 
-### 九、制品管理——Harbor 与镜像晋级流程
+<a id="s09"></a>
 
-#### 1. Harbor 核心组件
+## 09 · 制品管理——Harbor 与镜像晋级流程
+
+### Harbor 核心组件
 
 | 组件 | 作用 |
 |------|------|
 | **Core** | API 入口、项目管理、用户认证 |
 | **Registry** | Docker Distribution（实际存储镜像层） |
 | **Trivy Adapter** | 镜像漏洞扫描（集成到 push 后自动触发） |
-| **Notary** | 镜像签名（Content Trust，参考 [[安全与可观测性]]） |
+| **Notary** | 镜像签名（Content Trust，参考 [安全与可观测性](../kubernetes/安全与可观测性.md)） |
 | **Replication** | 跨仓库镜像复制（dev Harbor → prod Harbor） |
 
-#### 2. 镜像 Tag 策略
+### 镜像 Tag 策略
 
 | 策略 | 格式 | 适用场景 | 优缺点 |
 |------|------|---------|--------|
@@ -489,7 +527,7 @@ ENTRYPOINT ["/server"]
 
 > **反模式警告**：生产环境**绝不使用 `latest` 标签**——无法回滚、无法审计、多人推送互相覆盖。
 
-#### 3. 制品晋级流程（Promote，不是 Rebuild）
+### 制品晋级流程（Promote，不是 Rebuild）
 
 ```mermaid
 graph LR
@@ -506,16 +544,22 @@ graph LR
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 本文主题 | 关联知识 | 关联笔记 | 关系 |
 |---------|---------|---------|------|
-| DAG 编排 | 容器隔离、Pod 生命周期 | [[Docker 镜像与容器生命周期]] | Task Pod 依赖容器运行时 |
-| Tekton Triggers | Webhook、Ingress 暴露 | [[Ingress 与 CNI]] | EventListener 需要 Ingress 入口 |
-| 质量门禁 | SAST、镜像扫描 | [[安全与可观测性]] | 安全左移到 CI 阶段 |
-| 制品晋级 | GitOps、ArgoCD Sync | [[扩展模式与配置管理]] | ArgoCD 监听 Git 中镜像版本变更 |
-| 构建加速 | multi-stage、BuildKit | [[Docker 镜像与容器生命周期]] | 镜像分层与缓存原理 |
-| 发布部署 | Canary、Rolling Update | [[发布策略与资源管理]] | CI 产出制品 → CD 策略发布 |
-| Pipeline 监控 | Prometheus Metrics | [[安全与可观测性]] | Pipeline 耗时、成功率指标采集 |
-| 限流保护 | CI 并发控制 | [[限流算法]] | 防止 CI 并发过高打爆集群 |
-| ML 工作流 | 训练 Pipeline 编排 | [[千卡AI训练集群调度]] | Argo Workflows 编排分布式训练 |
+| DAG 编排 | 容器隔离、Pod 生命周期 | [Docker 镜像与容器生命周期](../容器/Docker%20镜像与容器生命周期.md) | Task Pod 依赖容器运行时 |
+| Tekton Triggers | Webhook、Ingress 暴露 | [Ingress 与 CNI](../kubernetes/Ingress%20与%20CNI.md) | EventListener 需要 Ingress 入口 |
+| 质量门禁 | SAST、镜像扫描 | [安全与可观测性](../kubernetes/安全与可观测性.md) | 安全左移到 CI 阶段 |
+| 制品晋级 | GitOps、ArgoCD Sync | [扩展模式与配置管理](../kubernetes/扩展模式与配置管理.md) | ArgoCD 监听 Git 中镜像版本变更 |
+| 构建加速 | multi-stage、BuildKit | [Docker 镜像与容器生命周期](../容器/Docker%20镜像与容器生命周期.md) | 镜像分层与缓存原理 |
+| 发布部署 | Canary、Rolling Update | [发布策略与资源管理](../kubernetes/发布策略与资源管理.md) | CI 产出制品 → CD 策略发布 |
+| Pipeline 监控 | Prometheus Metrics | [安全与可观测性](../kubernetes/安全与可观测性.md) | Pipeline 耗时、成功率指标采集 |
+| 限流保护 | CI 并发控制 | [限流算法](../../开发/分布式系统/限流算法.md) | 防止 CI 并发过高打爆集群 |
+| ML 工作流 | 训练 Pipeline 编排 | [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md) | Argo Workflows 编排分布式训练 |
+
+---
+
+[← 上一篇 · Kubernetes 生产排障手册](../kubernetes/Kubernetes生产排障Runbook.md) · [本单元目录](../../CATALOG.md#unit-10) · [下一篇 · DevSecOps 与软件供应链安全 →](DevSecOps供应链安全.md)

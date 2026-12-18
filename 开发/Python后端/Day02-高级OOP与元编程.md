@@ -1,11 +1,31 @@
-## 高级 OOP 与元编程 —— 装饰器 / 描述符 / 元类 / MRO
+# Python 装饰器、描述符与元类
 
->
-> **关联主题**：[[Day01-Python语言内核]]、[[Day03-迭代器生成器与协程]]、[[Day04-并发编程]]、[[Day10-设计模式与系统设计]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 02 课
+
+> **学习目标**　分别判断函数包装、属性访问和类创建发生在哪一步。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · 装饰器深度](#s02)
+- [03 · 描述符协议](#s03)
+- [04 · `__new__` vs `__init__`](#s04)
+- [05 · 元类](#s05)
+- [06 · MRO 与多继承](#s06)
+- [07 · 关键魔术方法速查](#s07)
+- [08 · `dataclasses` 与 `attrs`](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Python 对象模型与内存管理](Day01-Python语言内核.md)、[Python 迭代器、生成器与协程](Day03-迭代器生成器与协程.md)、[Python 线程、进程与 asyncio](Day04-并发编程.md)、[Python 设计模式与异步任务](Day10-设计模式与系统设计.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -37,9 +57,11 @@ graph TB
 
 ---
 
-### 一、装饰器深度
+<a id="s02"></a>
 
-#### 1. 装饰器本质：闭包 + 高阶函数
+## 02 · 装饰器深度
+
+### 装饰器本质：闭包 + 高阶函数
 
 `@decorator` 只是语法糖，等价于 `func = decorator(func)`。核心前置知识——**闭包**：
 
@@ -54,7 +76,7 @@ print(add5(3))  # 8
 print(add5.__closure__[0].cell_contents)  # 5
 ```
 
-#### 2. 无参装饰器：经典两层结构
+### 无参装饰器：经典两层结构
 
 ```python
 import functools
@@ -76,7 +98,7 @@ def add(a, b):
 print(add.__name__)  # "add" —— @functools.wraps 的功劳
 ```
 
-#### 3. 带参装饰器：三层嵌套
+### 带参装饰器：三层嵌套
 
 ```python
 def retry(max_retries=3, exceptions=(Exception,)):
@@ -100,7 +122,7 @@ def fetch_data(url): ...
 # @retry(...) 先调用 retry(...) → decorator，再 decorator(fetch_data) → wrapper
 ```
 
-#### 4. `functools.wraps` 的必要性
+### `functools.wraps` 的必要性
 
 | 属性 | 说明 |
 |------|------|
@@ -110,7 +132,7 @@ def fetch_data(url): ...
 | `__qualname__` | 限定名（含类名前缀） |
 | `__wrapped__` | 指向原始函数的引用 |
 
-#### 5. 类装饰器与装饰器堆叠
+### 类装饰器与装饰器堆叠
 
 ```python
 class CountCalls:
@@ -134,7 +156,7 @@ def say_hello(name):
 - **装饰阶段**：从下到上（先 c → b → a）
 - **执行阶段**：从上到下（先进 a 的 wrapper → b → c → 原函数）
 
-#### 6. 实战手写：计时 / 缓存 / 权限
+### 实战手写：计时 / 缓存 / 权限
 
 ```python
 # 计时装饰器
@@ -172,7 +194,7 @@ def require_role(*roles):
     return decorator
 ```
 
-#### 7. 内置装饰器的底层：它们其实是描述符
+### 内置装饰器的底层：它们其实是描述符
 
 ```python
 # @property 简化等价实现——数据描述符
@@ -196,9 +218,11 @@ class StaticMethod:
 
 ---
 
-### 二、描述符协议
+<a id="s03"></a>
 
-#### 1. 描述符定义与分类
+## 03 · 描述符协议
+
+### 描述符定义与分类
 
 实现了 `__get__`、`__set__`、`__delete__` 中**任意一个**的类就是描述符。
 
@@ -226,7 +250,7 @@ obj.__dict__['non_data_attr'] = '实例值'
 print(obj.non_data_attr)   # "实例值" ← 实例 __dict__ 胜出！
 ```
 
-#### 2. 属性查找链
+### 属性查找链
 
 ```mermaid
 graph LR
@@ -246,7 +270,7 @@ graph LR
     style J fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 3. 实战：描述符实现字段验证器
+### 实战：描述符实现字段验证器
 
 ```python
 class Validator:
@@ -285,7 +309,9 @@ Employee("Alice", 30, 50000)    # OK
 
 ---
 
-### 三、`__new__` vs `__init__`
+<a id="s04"></a>
+
+## 04 · `__new__` vs `__init__`
 
 | 维度 | `__new__` | `__init__` |
 |------|-----------|------------|
@@ -318,13 +344,15 @@ class UpperStr(str):
 print(UpperStr("hello"))  # "HELLO"
 ```
 
-> 线程安全单例需加锁——详见 [[Day10-设计模式与系统设计]]。
+> 线程安全单例需加锁——详见 [Python 设计模式与异步任务](Day10-设计模式与系统设计.md)。
 
 ---
 
-### 四、元类
+<a id="s05"></a>
 
-#### 1. 类的创建过程
+## 05 · 元类
+
+### 类的创建过程
 
 Python 中**类也是对象**——由 `type` 创建。`class Foo(Base): x=1` 等价于 `type('Foo', (Base,), {'x':1})`。
 
@@ -340,7 +368,7 @@ graph TB
     style E fill:#fdebd0,stroke:#e67e22
 ```
 
-#### 2. 自定义元类
+### 自定义元类
 
 ```python
 class MyMeta(type):
@@ -359,7 +387,7 @@ class MyClass(metaclass=MyMeta): pass   # 触发 __new__
 obj = MyClass()                         # 触发 __call__
 ```
 
-#### 3. 实战：自动注册（插件系统）
+### 实战：自动注册（插件系统）
 
 ```python
 class PluginRegistry(type):
@@ -376,7 +404,7 @@ class XMLPlugin(PluginBase):  ...    # 自动注册
 print(PluginRegistry.registry)  # {'JSONPlugin': ..., 'XMLPlugin': ...}
 ```
 
-#### 4. 实战：ORM 字段收集
+### 实战：ORM 字段收集
 
 ```python
 class Field:
@@ -402,7 +430,7 @@ print(User().create_sql())
 # CREATE TABLE User (name VARCHAR(100), age INTEGER, email VARCHAR(255));
 ```
 
-#### 5. `__init_subclass__`：轻量级替代元类（Python 3.6+）
+### `__init_subclass__`：轻量级替代元类（Python 3.6+）
 
 ```python
 class PluginBase:
@@ -416,7 +444,7 @@ class ExcelPlugin(PluginBase, plugin_name="excel"): pass
 # PluginBase._registry → {'csv': CSVPlugin, 'excel': ExcelPlugin}
 ```
 
-#### 6. ABC 与选型对比
+### ABC 与选型对比
 
 ```python
 from abc import ABC, abstractmethod
@@ -438,9 +466,11 @@ class Serializer(ABC):
 
 ---
 
-### 五、MRO 与多继承
+<a id="s06"></a>
 
-#### 1. C3 线性化算法
+## 06 · MRO 与多继承
+
+### C3 线性化算法
 
 ```python
 class A: pass
@@ -453,7 +483,7 @@ print(D.__mro__)  # (D, B, C, A, object)
 
 规则：子类先于父类 → 多父类按声明顺序 → 保持一致性。
 
-#### 2. 菱形继承与 `super()` 的真正含义
+### 菱形继承与 `super()` 的真正含义
 
 ```mermaid
 graph TB
@@ -480,7 +510,7 @@ class D(B, C):
 D().method()  # D → B → C → A（B 的 super 是 C，不是 A！）
 ```
 
-#### 3. 复杂 MRO 手算
+### 复杂 MRO 手算
 
 ```python
 class A: pass
@@ -495,7 +525,7 @@ print(E.__mro__)  # (E, C, D, B, A, object)
 # = [E,C,D,B,A,object]
 ```
 
-#### 4. Mixin 最佳实践
+### Mixin 最佳实践
 
 ```python
 class LogMixin:
@@ -518,7 +548,9 @@ print(user.to_dict())       # {'name': 'Alice', 'age': 30}
 
 ---
 
-### 六、关键魔术方法速查
+<a id="s07"></a>
+
+## 07 · 关键魔术方法速查
 
 | 类别 | 方法 | 触发时机 | 备注 |
 |------|------|----------|------|
@@ -546,7 +578,9 @@ class Point:
 
 ---
 
-### 七、`dataclasses` 与 `attrs`
+<a id="s08"></a>
+
+## 08 · `dataclasses` 与 `attrs`
 
 ```python
 from dataclasses import dataclass, field
@@ -597,39 +631,41 @@ class UserIn(BaseModel):
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```
 Python 高级 OOP 与元编程
-├── 装饰器 ─────────────── [[Day02-高级OOP与元编程#一]]
-│   ├── 闭包原理 ─────── [[Day01-Python语言内核]]（LEGB 作用域）
+├── 装饰器 ─────────────── 高级OOP与元编程
+│   ├── 闭包原理 ─────── Python语言内核（LEGB 作用域）
 │   ├── functools.wraps
 │   ├── 类装饰器 ─────── __call__ → 描述符
 │   └── 内置装饰器 ───── property / staticmethod / classmethod
-├── 描述符协议 ─────────── [[Day02-高级OOP与元编程#二]]
+├── 描述符协议 ─────────── 高级OOP与元编程
 │   ├── 数据 vs 非数据描述符
 │   ├── 属性查找链 ───── __getattribute__ 底层
-│   └── ORM 字段验证 ── [[Day06-ORM与数据库交互]]
-├── __new__ vs __init__ ── [[Day02-高级OOP与元编程#三]]
-│   ├── 单例模式 ─────── [[Day10-设计模式与系统设计]]
+│   └── ORM 字段验证 ── ORM与数据库交互
+├── __new__ vs __init__ ── 高级OOP与元编程
+│   ├── 单例模式 ─────── 设计模式与系统设计
 │   └── 不可变类型 ───── str / int / tuple
-├── 元类 ───────────────── [[Day02-高级OOP与元编程#四]]
+├── 元类 ───────────────── 高级OOP与元编程
 │   ├── type(name, bases, ns)
 │   ├── __init_subclass__
 │   └── ABC / ABCMeta
-├── MRO ────────────────── [[Day02-高级OOP与元编程#五]]
+├── MRO ────────────────── 高级OOP与元编程
 │   ├── C3 线性化
 │   ├── super() ── MRO 链下一个
 │   └── Mixin 模式
-├── 魔术方法 ───────────── [[Day02-高级OOP与元编程#六]]
-│   ├── 容器协议 ─────── [[Day03-迭代器生成器与协程]]
-│   └── 上下文管理 ───── [[Day03-迭代器生成器与协程]]
-└── dataclass / Pydantic ─ [[Day05-Web框架深度]]（FastAPI）
+├── 魔术方法 ───────────── 高级OOP与元编程
+│   ├── 容器协议 ─────── 迭代器生成器与协程
+│   └── 上下文管理 ───── 迭代器生成器与协程
+└── dataclass / Pydantic ─ Web框架深度（FastAPI）
 ```
 
 ---
 
-> **Day 2 学习检查清单**：
+> **19.02 学习检查清单**：
 > - [ ] 能手写无参 / 带参 / 类装饰器，说明三层嵌套原理
 > - [ ] 能画出属性查找链：数据描述符 → `__dict__` → 非数据描述符 → `__getattr__`
 > - [ ] 能区分 `__new__` 和 `__init__`，用 `__new__` 实现单例
@@ -637,3 +673,7 @@ Python 高级 OOP 与元编程
 > - [ ] 能手算 C3 MRO，解释 `super()` 在多继承中的行为
 > - [ ] 能说出 `__eq__` 与 `__hash__` 的关系陷阱
 > - [ ] 能对比 dataclass / attrs / Pydantic 的选型依据
+
+---
+
+[← 上一篇 · Python 对象模型与内存管理](Day01-Python语言内核.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · Python 迭代器、生成器与协程 →](Day03-迭代器生成器与协程.md)

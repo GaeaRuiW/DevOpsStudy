@@ -1,11 +1,31 @@
-## 迭代器生成器与协程 —— yield / async-await / 上下文管理器
+# Python 迭代器、生成器与协程
 
->
-> **关联主题**：[[Day01-Python语言内核]]、[[Day04-并发编程]]、[[IO模型]]、[[进程线程协程]]、[[Day02-高级OOP与元编程]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 03 课
+
+> **学习目标**　生成器暂停后，下一次迭代如何从原位置继续？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · 可迭代协议](#s02)
+- [03 · 生成器函数](#s03)
+- [04 · `yield from` 委托生成器](#s04)
+- [05 · async / await 协程](#s05)
+- [06 · 异步迭代与异步生成器](#s06)
+- [07 · 上下文管理器](#s07)
+- [08 · 实战对比表](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Python 对象模型与内存管理](Day01-Python语言内核.md)、[Python 线程、进程与 asyncio](Day04-并发编程.md)、[IO模型](../../DevOps/操作系统/IO模型.md)、[进程线程协程](../../DevOps/操作系统/进程线程协程.md)、[Python 装饰器、描述符与元类](Day02-高级OOP与元编程.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -42,9 +62,11 @@ graph TB
 
 ---
 
-### 一、可迭代协议
+<a id="s02"></a>
 
-#### 1. Iterable vs Iterator
+## 02 · 可迭代协议
+
+### Iterable vs Iterator
 
 | 概念 | 魔术方法 | 说明 |
 |------|---------|------|
@@ -60,7 +82,7 @@ print(next(it))                    # 1
 print(it.__iter__() is it)         # True —— Iterator 的 __iter__ 返回自身
 ```
 
-#### 2. `for` 循环的底层机制
+### `for` 循环的底层机制
 
 `for x in obj` 等价于：
 
@@ -73,7 +95,7 @@ while True:
         break
 ```
 
-#### 3. 手写自定义迭代器
+### 手写自定义迭代器
 
 ```python
 class MyRange:
@@ -103,7 +125,7 @@ for i in MyRange(0, 5):
 
 > **设计要点**：`MyRange.__iter__()` 每次返回**新的迭代器对象**，因此 `MyRange` 实例可以被多次遍历。而迭代器对象耗尽后不可重置。
 
-#### 4. 类型判断
+### 类型判断
 
 ```python
 from collections.abc import Iterable, Iterator
@@ -116,9 +138,11 @@ isinstance((x for x in []), Iterator)  # True —— 生成器也是 Iterator
 
 ---
 
-### 二、生成器函数
+<a id="s03"></a>
 
-#### 1. `yield` 关键字：函数变生成器工厂
+## 03 · 生成器函数
+
+### `yield` 关键字：函数变生成器工厂
 
 函数体中包含 `yield`，调用就**不执行函数体**，而是返回 generator 对象。
 
@@ -136,7 +160,7 @@ print(next(gen))               # 1
 # next(gen)                    # StopIteration
 ```
 
-#### 2. 生成器的状态机
+### 生成器的状态机
 
 ```mermaid
 stateDiagram-v2
@@ -162,7 +186,7 @@ except StopIteration: pass
 inspect.getgeneratorstate(g)   # GEN_CLOSED
 ```
 
-#### 3. 惰性求值
+### 惰性求值
 
 | 方式 | 内存 | 适用场景 |
 |------|------|---------|
@@ -182,7 +206,7 @@ errors = (l for l in lines if 'ERROR' in l)
 total = sum(x**2 for x in range(1000))  # 生成器表达式可省外层括号
 ```
 
-#### 4. `send()` 方法：双向通信
+### `send()` 方法：双向通信
 
 ```python
 def accumulator():
@@ -199,8 +223,7 @@ acc.send(20)           # 30
 acc.send(30)           # 60
 ```
 
-
-#### 5. `throw()` 和 `close()`
+### `throw()` 和 `close()`
 
 ```python
 def guarded():
@@ -221,7 +244,7 @@ g2 = guarded(); next(g2)
 g2.close()                         # 被 close()
 ```
 
-#### 6. 实战：滑动窗口 & 斐波那契
+### 实战：滑动窗口 & 斐波那契
 
 ```python
 from collections import deque
@@ -245,9 +268,11 @@ list(islice(fibonacci(), 10))  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]
 
 ---
 
-### 三、`yield from` 委托生成器
+<a id="s04"></a>
 
-#### 1. 基本语法
+## 04 · `yield from` 委托生成器
+
+### 基本语法
 
 ```python
 def flatten(nested):
@@ -257,7 +282,7 @@ def flatten(nested):
 list(flatten([[1, 2], [3, 4]]))  # [1, 2, 3, 4]
 ```
 
-#### 2. 真正威力：自动转发
+### 真正威力：自动转发
 
 | 转发内容 | 说明 |
 |---------|------|
@@ -286,7 +311,7 @@ except StopIteration: pass
 # 输出: 子生成器返回: {'avg': 20.0, 'count': 3}
 ```
 
-#### 3. 递归扁平化 & 数据管道
+### 递归扁平化 & 数据管道
 
 ```python
 def deep_flatten(nested):
@@ -312,11 +337,13 @@ def pipeline(path):
 
 ---
 
-### 四、async / await 协程
+<a id="s05"></a>
 
-#### 1. 演进：`yield`(2.5) → `yield from`(3.3) → `@asyncio.coroutine`(3.4) → `async def + await`(3.5+)
+## 05 · async / await 协程
 
-#### 2. `async def` 与 coroutine 对象
+### 演进：`yield`(2.5) → `yield from`(3.3) → `@asyncio.coroutine`(3.4) → `async def + await`(3.5+)
+
+### `async def` 与 coroutine 对象
 
 ```python
 import asyncio
@@ -328,7 +355,7 @@ coro = greet("World")        # 不执行！返回 coroutine 对象
 result = asyncio.run(coro)   # 事件循环驱动 → "Hello, World"
 ```
 
-#### 3. Awaitable 类型
+### Awaitable 类型
 
 | Awaitable | 说明 |
 |-----------|------|
@@ -337,7 +364,7 @@ result = asyncio.run(coro)   # 事件循环驱动 → "Hello, World"
 | `asyncio.Future` | 底层异步操作的结果占位符 |
 | `__await__` 对象 | 自定义 awaitable |
 
-#### 4. `create_task()` vs `await`：并发 vs 串行
+### `create_task()` vs `await`：并发 vs 串行
 
 ```python
 async def fetch(url, delay):
@@ -356,7 +383,7 @@ async def concurrent():   # 总耗时 = max(1,2,3) = 3s
     return [await t1, await t2, await t3]
 ```
 
-#### 5. `gather()` vs `wait()` vs `as_completed()`
+### `gather()` vs `wait()` vs `as_completed()`
 
 | API | 返回值 | 异常处理 | 适用场景 |
 |-----|--------|---------|---------|
@@ -380,7 +407,7 @@ async def demo():
     for t in pending: t.cancel()
 ```
 
-#### 6. 事件循环调度时序
+### 事件循环调度时序
 
 ```mermaid
 sequenceDiagram
@@ -397,7 +424,7 @@ sequenceDiagram
     Note over EL: 1s→恢复A, 2s→恢复B, 3s→恢复C
 ```
 
-#### 7. 实战：并发 HTTP 请求 & 阻塞陷阱
+### 实战：并发 HTTP 请求 & 阻塞陷阱
 
 ```python
 # 并发请求（aiohttp + gather）
@@ -420,9 +447,11 @@ async def good():
 
 ---
 
-### 五、异步迭代与异步生成器
+<a id="s06"></a>
 
-#### 1. 协议对照
+## 06 · 异步迭代与异步生成器
+
+### 协议对照
 
 | 同步 | 异步 |
 |------|------|
@@ -430,7 +459,7 @@ async def good():
 | `StopIteration` | `StopAsyncIteration` |
 | `for x in obj` | `async for x in obj` |
 
-#### 2. 异步生成器（最常用写法）
+### 异步生成器（最常用写法）
 
 ```python
 async def async_range(start, stop):
@@ -445,7 +474,7 @@ async def main():
         print(i)
 ```
 
-#### 3. `async with`：异步上下文管理器
+### `async with`：异步上下文管理器
 
 ```python
 class AsyncDB:
@@ -459,7 +488,7 @@ class AsyncDB:
         return False
 ```
 
-#### 4. 实战：异步流式查询
+### 实战：异步流式查询
 
 ```python
 async def stream_query(pool, sql, batch=100):
@@ -480,9 +509,11 @@ async def process(pool):
 
 ---
 
-### 六、上下文管理器
+<a id="s07"></a>
 
-#### 1. `with` 语句协议
+## 07 · 上下文管理器
+
+### `with` 语句协议
 
 ```python
 class ManagedResource:
@@ -498,7 +529,7 @@ class ManagedResource:
 
 等价展开：`mgr.__enter__()` → 执行 with 块 → 无论是否异常都调用 `mgr.__exit__(exc_type, exc_val, exc_tb)`。
 
-#### 2. `__exit__` 异常处理
+### `__exit__` 异常处理
 
 ```python
 class Suppress:
@@ -512,7 +543,7 @@ with Suppress(ValueError):
 print("继续执行")
 ```
 
-#### 3. `contextlib.contextmanager`
+### `contextlib.contextmanager`
 
 ```python
 from contextlib import contextmanager
@@ -530,7 +561,7 @@ with timer("排序"):
     sorted(range(10**6), reverse=True)
 ```
 
-#### 4. `contextlib` 工具箱
+### `contextlib` 工具箱
 
 | 工具 | 用途 |
 |------|------|
@@ -542,7 +573,7 @@ with timer("排序"):
 | `closing(obj)` | 确保 `obj.close()` |
 | `nullcontext(v)` | 无操作上下文管理器 |
 
-#### 5. `ExitStack` & 事务管理器
+### `ExitStack` & 事务管理器
 
 ```python
 from contextlib import ExitStack, contextmanager
@@ -569,7 +600,9 @@ def db_transaction(conn):
 
 ---
 
-### 七、实战对比表
+<a id="s08"></a>
+
+## 08 · 实战对比表
 
 | 维度 | 迭代器 | 生成器 | 协程 (async) | 线程 |
 |------|--------|--------|-------------|------|
@@ -603,16 +636,18 @@ graph TD
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```
 迭代器生成器与协程
-├── 可迭代协议 ─────────────── [[Day01-Python语言内核]]
+├── 可迭代协议 ─────────────── Python语言内核
 │   ├── Iterable (__iter__)
 │   ├── Iterator (__iter__ + __next__)
 │   ├── StopIteration
 │   └── collections.abc 类型判断
-├── 生成器 ─────────────────── [[Day02-高级OOP与元编程]]
+├── 生成器 ─────────────────── 高级OOP与元编程
 │   ├── yield 暂停/恢复
 │   ├── 状态机: CREATED → RUNNING → SUSPENDED → CLOSED
 │   ├── send() / throw() / close()
@@ -622,7 +657,7 @@ graph TD
 │   ├── 自动转发 send/throw/close
 │   ├── StopIteration.value 返回值
 │   └── 递归扁平化 / 数据管道
-├── async/await ────────────── [[Day04-并发编程]]
+├── async/await ────────────── 并发编程
 │   ├── 演进: yield → yield from → async/await
 │   ├── coroutine / Task / Future
 │   ├── create_task (并发) vs await (串行)
@@ -633,12 +668,12 @@ graph TD
 │   ├── __aiter__ + __anext__ → async for
 │   ├── 异步生成器 (async def + yield)
 │   └── async with → __aenter__ / __aexit__
-├── 上下文管理器 ───────────── [[Day02-高级OOP与元编程]]
+├── 上下文管理器 ───────────── 高级OOP与元编程
 │   ├── __enter__ / __exit__
 │   ├── __exit__ 异常处理 (True 吞异常)
 │   ├── contextlib: contextmanager / ExitStack
 │   └── suppress / redirect_stdout / nullcontext
-└── 实战选型 ───────────────── [[IO模型]] [[进程线程协程]]
+└── 实战选型 ───────────────── IO模型 进程线程协程
     ├── 迭代器: 自定义遍历逻辑
     ├── 生成器: 惰性序列 / 数据管道
     ├── async: IO 密集并发 (万级协程)
@@ -647,4 +682,4 @@ graph TD
 
 ---
 
-> **下一篇**：[[Day04-并发编程]] —— threading / multiprocessing / asyncio 并发模型选型与实战
+[← 上一篇 · Python 装饰器、描述符与元类](Day02-高级OOP与元编程.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · Python 线程、进程与 asyncio →](Day04-并发编程.md)

@@ -1,11 +1,32 @@
-## Web 框架深度 —— FastAPI / Django / Flask 架构与选型
+# FastAPI、Django 与 Flask
 
->
-> **关联主题**：[[Day04-并发编程]]、[[Day03-迭代器生成器与协程]]、[[IO模型]]、[[Day01-Python语言内核]]、[[Day06-ORM与数据库]]、[[Day02-高级OOP与元编程]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 05 课
+
+> **学习目标**　比较三个框架接收请求、处理数据和返回响应的流程。
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · WSGI 与 ASGI 协议](#s02)
+- [03 · Django 深度](#s03)
+- [04 · Flask 深度](#s04)
+- [05 · FastAPI 深度](#s05)
+- [06 · 三大框架性能对比](#s06)
+- [07 · 中间件设计模式](#s07)
+- [08 · 项目结构最佳实践](#s08)
+- [09 · 框架高级话题](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　[Python 线程、进程与 asyncio](Day04-并发编程.md)、[Python 迭代器、生成器与协程](Day03-迭代器生成器与协程.md)、[IO模型](../../DevOps/操作系统/IO模型.md)、[Python 对象模型与内存管理](Day01-Python语言内核.md)、[Python ORM 与数据库访问](Day06-ORM与数据库交互.md)、[Python 装饰器、描述符与元类](Day02-高级OOP与元编程.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -53,9 +74,11 @@ graph TB
 
 ---
 
-### 一、WSGI 与 ASGI 协议
+<a id="s02"></a>
 
-#### 1. WSGI（PEP 3333）—— 同步请求/响应模型
+## 02 · WSGI 与 ASGI 协议
+
+### WSGI（PEP 3333）—— 同步请求/响应模型
 
 ```python
 def application(environ: dict, start_response):
@@ -67,7 +90,7 @@ def application(environ: dict, start_response):
 
 **关键限制**：一次调用 = 一个请求 → 一个响应，**无法处理 WebSocket 等长连接协议**。
 
-#### 2. ASGI —— 异步事件驱动模型
+### ASGI —— 异步事件驱动模型
 
 ```python
 async def application(scope: dict, receive, send):
@@ -82,7 +105,7 @@ async def application(scope: dict, receive, send):
         await send({"type": "websocket.send", "text": msg.get("text", "")})
 ```
 
-#### 3. 两者关系：ASGI 是 WSGI 的异步超集
+### 两者关系：ASGI 是 WSGI 的异步超集
 
 | 维度 | WSGI (PEP 3333) | ASGI |
 |------|-----------------|------|
@@ -93,7 +116,7 @@ async def application(scope: dict, receive, send):
 | **典型服务器** | Gunicorn、uWSGI | Uvicorn、Daphne、Hypercorn |
 | **长连接** | ❌ 不支持 | ✅ 原生支持 |
 
-#### 4. 请求完整链路
+### 请求完整链路
 
 ```mermaid
 graph LR
@@ -115,9 +138,11 @@ graph LR
 
 ---
 
-### 二、Django 深度
+<a id="s03"></a>
 
-#### 1. 请求生命周期
+## 03 · Django 深度
+
+### 请求生命周期
 
 ```
 Request → Nginx → Gunicorn → WSGI Handler
@@ -127,7 +152,7 @@ Request → Nginx → Gunicorn → WSGI Handler
   → Middleware chain (process_response) → Client
 ```
 
-#### 2. 中间件流水线（洋葱模型）
+### 中间件流水线（洋葱模型）
 
 ```mermaid
 graph TB
@@ -171,7 +196,7 @@ class RequestTimingMiddleware:
         pass
 ```
 
-#### 3. Django ORM 概览（详见 [[Day06-ORM与数据库]]）
+### Django ORM 概览（详见 [Python ORM 与数据库访问](Day06-ORM与数据库交互.md)）
 
 ```
 Model → Manager (objects) → QuerySet (惰性链式调用) → SQL
@@ -182,7 +207,7 @@ qs = User.objects.filter(is_active=True).order_by("-date_joined")[:10]
 # 此时无 SQL；list(qs) 时才触发
 ```
 
-#### 4. Django REST Framework (DRF)
+### Django REST Framework (DRF)
 
 ```python
 # ─── serializers.py ───
@@ -227,7 +252,7 @@ router.register("articles", ArticleViewSet)
 | **Throttling** | 限流（AnonRate/UserRate） |
 | **Pagination** | 分页（PageNumber/Cursor） |
 
-#### 5. Django 信号 (Signals)
+### Django 信号 (Signals)
 
 ```python
 @receiver(post_save, sender=Article)
@@ -237,7 +262,7 @@ def notify_on_publish(sender, instance, created, **kwargs):
 # ⚠️ 陷阱：bulk_create/update 不触发信号；QuerySet.update() 不触发 pre/post_save
 ```
 
-#### 6. Django Channels（ASGI 支持）
+### Django Channels（ASGI 支持）
 
 ```python
 class ChatConsumer(AsyncJsonWebsocketConsumer):
@@ -252,13 +277,15 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
 
 ---
 
-### 三、Flask 深度
+<a id="s04"></a>
 
-#### 1. 微框架哲学
+## 04 · Flask 深度
+
+### 微框架哲学
 
 核心只提供 **路由（Werkzeug）+ 请求/响应 + 模板（Jinja2）**，其余通过扩展实现。
 
-#### 2. 上下文栈——线程隔离的核心
+### 上下文栈——线程隔离的核心
 
 ```mermaid
 graph TB
@@ -287,7 +314,7 @@ request = LocalProxy(lambda: _request_ctx_stack.top.request)
 | **Application Context** | `current_app`, `g` | 请求期间 |
 | **Request Context** | `request`, `session` | 请求期间 |
 
-#### 3. Blueprint 模块化
+### Blueprint 模块化
 
 ```python
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
@@ -296,7 +323,7 @@ auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 def login(): ...
 ```
 
-#### 4. Application Factory 模式
+### Application Factory 模式
 
 ```python
 def create_app(config_name="development"):
@@ -313,7 +340,7 @@ def create_app(config_name="development"):
 db = SQLAlchemy(); migrate = Migrate(); jwt = JWTManager()
 ```
 
-#### 5. Flask 扩展生态
+### Flask 扩展生态
 
 | 扩展 | 功能 | 对标 Django |
 |------|------|------------|
@@ -325,9 +352,11 @@ db = SQLAlchemy(); migrate = Migrate(); jwt = JWTManager()
 
 ---
 
-### 四、FastAPI 深度
+<a id="s05"></a>
 
-#### 1. 架构基础：Starlette（ASGI）+ Pydantic（验证）+ 类型注解（文档）
+## 05 · FastAPI 深度
+
+### 架构基础：Starlette（ASGI）+ Pydantic（验证）+ 类型注解（文档）
 
 ```python
 from fastapi import FastAPI
@@ -345,7 +374,7 @@ async def create_item(item: Item):   # 自动验证请求体 + 生成文档
     return item
 ```
 
-#### 2. 类型注解驱动
+### 类型注解驱动
 
 ```python
 from fastapi import Path, Query
@@ -369,7 +398,7 @@ async def get_item(
     return {"item_id": item_id, "q": q, "sort": sort}
 ```
 
-#### 3. 依赖注入系统（核心亮点）
+### 依赖注入系统（核心亮点）
 
 ```python
 from fastapi import Depends, HTTPException
@@ -409,7 +438,7 @@ app.dependency_overrides[get_db] = override_get_db
 
 **依赖解析链**：`list_users` → `require_role("admin")` → `get_current_user` → `HTTPBearer()` + `get_db()`。同一请求中相同依赖只执行一次。
 
-#### 4. 中间件与生命周期
+### 中间件与生命周期
 
 ```python
 from contextlib import asynccontextmanager
@@ -430,7 +459,7 @@ async def timing(request: Request, call_next):
     return response
 ```
 
-#### 5. 路由组织（APIRouter）
+### 路由组织（APIRouter）
 
 ```python
 # routers/items.py
@@ -444,7 +473,7 @@ app.include_router(items.router)
 app.include_router(users.router, prefix="/api/v1")
 ```
 
-#### 6. 后台任务 & OpenAPI
+### 后台任务 & OpenAPI
 
 ```python
 @app.post("/register")
@@ -457,9 +486,11 @@ async def register(user: UserCreate, bg: BackgroundTasks):
 
 ---
 
-### 五、三大框架性能对比
+<a id="s06"></a>
 
-#### 1. 基准测试参考（TechEmpower / 社区 benchmark）
+## 06 · 三大框架性能对比
+
+### 基准测试参考（TechEmpower / 社区 benchmark）
 
 | 框架 | JSON 序列化 (req/s) | 单表查询 (req/s) |
 |------|:---:|:---:|
@@ -468,7 +499,7 @@ async def register(user: UserCreate, bg: BackgroundTasks):
 | **Django (Gunicorn)** | ~8,000 | ~5,000 |
 | Starlette (Uvicorn) | ~70,000 | ~35,000 |
 
-#### 2. 全方位对比
+### 全方位对比
 
 | 维度 | Django | Flask | FastAPI |
 |------|--------|-------|---------|
@@ -483,7 +514,7 @@ async def register(user: UserCreate, bg: BackgroundTasks):
 | **数据验证** | DRF Serializer | Marshmallow | Pydantic（最强） |
 | **适用** | 全栈/Admin/CMS | 轻量 API/原型 | 高性能 API/微服务 |
 
-#### 3. 选型决策矩阵
+### 选型决策矩阵
 
 ```
 需要 Admin 后台？ ──────────→ Django + DRF
@@ -497,9 +528,11 @@ WebSocket 实时通信？
 
 ---
 
-### 六、中间件设计模式
+<a id="s07"></a>
 
-#### 1. 三框架中间件对比
+## 07 · 中间件设计模式
+
+### 三框架中间件对比
 
 | 特性 | Django | Flask | FastAPI |
 |------|--------|-------|---------|
@@ -507,7 +540,7 @@ WebSocket 实时通信？
 | **模型** | 洋葱模型 | 钩子链 | 洋葱模型 |
 | **异步** | 3.1+ 有限 | ❌ | ✅ 原生 |
 
-#### 2. 请求日志中间件——三框架对比
+### 请求日志中间件——三框架对比
 
 ```python
 # ═══ Django ═══
@@ -543,7 +576,9 @@ async def log_req(request: Request, call_next):
 
 ---
 
-### 七、项目结构最佳实践
+<a id="s08"></a>
+
+## 08 · 项目结构最佳实践
 
 | 框架 | 组织方式 | 核心结构 |
 |------|---------|---------|
@@ -555,9 +590,11 @@ async def log_req(request: Request, call_next):
 
 ---
 
-### 八、框架高级话题
+<a id="s09"></a>
 
-#### 1. Django async views（3.1+）
+## 09 · 框架高级话题
+
+### Django async views（3.1+）
 
 ```python
 async def weather_view(request):
@@ -567,7 +604,7 @@ async def weather_view(request):
 # ⚠️ Django ORM 在 async view 中仍是同步的，需 sync_to_async 包装
 ```
 
-#### 2. Flask 2.0+ async 支持
+### Flask 2.0+ async 支持
 
 ```python
 @app.route("/data")
@@ -576,7 +613,7 @@ async def data():
 # ⚠️ 底层仍是 WSGI，async 通过 asyncio.run() 桥接，性能提升有限
 ```
 
-#### 3. GraphQL 集成
+### GraphQL 集成
 
 | 框架 | 库 | 特点 |
 |------|---|------|
@@ -584,7 +621,7 @@ async def data():
 | Flask | Graphene + Flask-GraphQL | 轻量 |
 | FastAPI | Strawberry | 类型注解驱动，配合 Pydantic |
 
-#### 4. 任务队列集成
+### 任务队列集成
 
 ```python
 # Celery（三框架通用）
@@ -601,7 +638,9 @@ async def send_notification(ctx, user_id: int, msg: str):
 
 ---
 
-### 十一、知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 ```
 Web 框架深度
@@ -613,7 +652,7 @@ Web 框架深度
 ├── Django 深度
 │   ├── 请求生命周期                 → URL → Middleware → View → Response
 │   ├── 中间件洋葱模型              → process_request/view/exception/response
-│   ├── ORM 概览                     → [[Day06-ORM与数据库]]
+│   ├── ORM 概览                     → ORM与数据库
 │   ├── DRF                          → Serializer / ViewSet / Router / Auth
 │   ├── 信号系统                     → pre_save / post_save（陷阱：bulk 不触发）
 │   └── Channels                     → WebSocket Consumer
@@ -646,9 +685,13 @@ Web 框架深度
 │   ├── GraphQL                      → Graphene / Strawberry
 │   └── 任务队列                     → Celery / ARQ
 └── 关联
-    ├── [[Day04-并发编程]]            → asyncio / 事件循环
-    ├── [[Day03-迭代器生成器与协程]]  → async/await 基础
-    ├── [[Day06-ORM与数据库]]         → ORM 详解 / SQL 优化
-    ├── [[Day01-Python语言内核]]      → GIL / 描述器 / 元类
-    └── [[IO模型]]                    → epoll / 非阻塞 IO
+    ├── 并发编程            → asyncio / 事件循环
+    ├── 迭代器生成器与协程  → async/await 基础
+    ├── ORM与数据库         → ORM 详解 / SQL 优化
+    ├── Python语言内核      → GIL / 描述器 / 元类
+    └── IO模型                    → epoll / 非阻塞 IO
 ```
+
+---
+
+[← 上一篇 · Python 线程、进程与 asyncio](Day04-并发编程.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · Python ORM 与数据库访问 →](Day06-ORM与数据库交互.md)

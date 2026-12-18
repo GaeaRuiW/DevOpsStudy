@@ -1,14 +1,29 @@
-## Day 07 - Agentic RAG 与 RAG 评估体系
+# Agentic RAG 与评估体系
 
-> **关键词**: Agentic RAG, RAGAS, Faithfulness, Context Precision, 多模态RAG, 评估指标
-> **前置知识**: Day01-06 全部内容、Agent 基础概念 (Agent Day01)
-> **学习目标**: 掌握 Agent 驱动的 RAG 架构，建立系统化的 RAG 评估方法论
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [23 RAG 检索与评估](../../CATALOG.md#unit-23) · 第 07 课
 
----
+> **学习目标**　如何区分检索遗漏、证据不相关和回答失真？
 
-### 1. Agentic RAG —— Agent 驱动的检索
+<details>
+<summary>本篇目录 · 9 节</summary>
 
-#### 1.1 从固定管道到智能决策
+- [01 · Agentic RAG —— Agent 驱动的检索](#s01)
+- [02 · 多源路由 (Multi-source Routing)](#s02)
+- [03 · 迭代检索 (Iterative Retrieval)](#s03)
+- [04 · RAG 评估框架: RAGAS](#s04)
+- [05 · 其他评估方法](#s05)
+- [06 · 多模态 RAG 概览](#s06)
+- [07 · RAG 生产环境 Checklist](#s07)
+- [08 · RAG 检索与评估知识地图](#s08)
+- [09 · 知识地图总结](#s09)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · Agentic RAG —— Agent 驱动的检索
+
+### 从固定管道到智能决策
 
 ```
 === 传统 RAG (固定管道) ===
@@ -55,7 +70,7 @@
                     └──────────────┘
 ```
 
-#### 1.2 Agentic RAG 的核心能力
+### Agentic RAG 的核心能力
 
 | 能力 | 传统RAG | Agentic RAG |
 |------|--------|-------------|
@@ -69,7 +84,9 @@
 
 ---
 
-### 2. 多源路由 (Multi-source Routing)
+<a id="s02"></a>
+
+## 02 · 多源路由 (Multi-source Routing)
 
 ```python
 """Agentic RAG: 多源路由 Agent"""
@@ -148,7 +165,9 @@ def agentic_retrieve(query: str) -> dict:
 
 ---
 
-### 3. 迭代检索 (Iterative Retrieval)
+<a id="s03"></a>
+
+## 03 · 迭代检索 (Iterative Retrieval)
 
 ```python
 """Agentic RAG: 迭代检索 —— 第一次不够就再来"""
@@ -218,7 +237,7 @@ class IterativeRetrievalAgent:
   → 输出完整对比回答
 ```
 
-#### 3.5 LangGraph 实现：Tool-Use Agent
+### LangGraph 实现：Tool-Use Agent
 
 Agentic RAG 的核心能力是 Agent 通过**工具调用（Tool Use）**自主决定检索策略。下面用 LangGraph 实现一个带多工具的 RAG Agent：
 
@@ -300,9 +319,11 @@ Agent 根据用户问题**自主选择**调用哪些工具，工具执行结果�
 
 ---
 
-### 4. RAG 评估框架: RAGAS
+<a id="s04"></a>
 
-#### 4.1 为什么需要系统化评估
+## 04 · RAG 评估框架: RAGAS
+
+### 为什么需要系统化评估
 
 ```
 没有评估 = 盲目优化
@@ -315,7 +336,7 @@ Agent 根据用户问题**自主选择**调用哪些工具，工具执行结果�
 没有量化指标，这些问题都无法回答!
 ```
 
-#### 4.2 RAGAS 四大核心指标
+### RAGAS 四大核心指标
 
 ```
                     ┌────────────────────┐
@@ -336,7 +357,7 @@ Agent 根据用户问题**自主选择**调用哪些工具，工具执行结果�
         └──────────┘   └──────────┘   └──────────┘
 ```
 
-##### (1) Faithfulness (忠实度)
+#### (1) Faithfulness (忠实度)
 
 > 生成的回答是否忠实于检索到的上下文？是否有编造内容？
 
@@ -358,7 +379,7 @@ Agent 根据用户问题**自主选择**调用哪些工具，工具执行结果�
   Faithfulness = 2/3 = 0.667
 ```
 
-##### (2) Answer Relevancy (回答相关性)
+#### (2) Answer Relevancy (回答相关性)
 
 > 生成的回答是否与用户问题相关？
 
@@ -380,7 +401,7 @@ Agent 根据用户问题**自主选择**调用哪些工具，工具执行结果�
   Answer Relevancy = (0.95 + 0.60 + 0.90) / 3 = 0.817
 ```
 
-##### (3) Context Precision (上下文精确率)
+#### (3) Context Precision (上下文精确率)
 
 > 检索到的文档中，有多少是真正相关的？
 
@@ -402,7 +423,7 @@ Agent 根据用户问题**自主选择**调用哪些工具，工具执行结果�
   Context Precision = (1.0 + 0.667 + 0.6) / 3 = 0.756
 ```
 
-##### (4) Context Recall (上下文召回率)
+#### (4) Context Recall (上下文召回率)
 
 > 所有相关的信息是否都被检索到了？
 
@@ -421,7 +442,7 @@ Agent 根据用户问题**自主选择**调用哪些工具，工具执行结果�
   Context Recall = 2/3 = 0.667
 ```
 
-#### 4.3 RAGAS 代码实现
+### RAGAS 代码实现
 
 ```python
 """使用 RAGAS 库进行 RAG 评估"""
@@ -460,9 +481,11 @@ print(df[["question", "faithfulness", "answer_relevancy", "context_precision", "
 
 ---
 
-### 5. 其他评估方法
+<a id="s05"></a>
 
-#### 5.1 LLM-as-Judge
+## 05 · 其他评估方法
+
+### LLM-as-Judge
 
 ```python
 """用 LLM 作为评判者评估 RAG 回答质量"""
@@ -479,7 +502,7 @@ def llm_judge(question: str, answer: str, context: str) -> dict:
     return json.loads(resp.choices[0].message.content)
 ```
 
-#### 5.2 评估方法对比
+### 评估方法对比
 
 | 方法 | 优点 | 缺点 | 适用场景 |
 |------|------|------|---------|
@@ -488,7 +511,7 @@ def llm_judge(question: str, answer: str, context: str) -> dict:
 | 人工评估 | 最可靠 | 慢，贵，不可扩展 | 上线前质量把关 |
 | A/B测试 | 真实用户反馈 | 需要流量 | 生产环境优化 |
 
-#### 5.3 评估框架对比: RAGAS vs TruLens vs DeepEval
+### 评估框架对比: RAGAS vs TruLens vs DeepEval
 
 | 维度 | RAGAS | TruLens | DeepEval |
 |------|-------|---------|---------|
@@ -529,7 +552,9 @@ assert_test(test_case, [faithfulness, relevancy])
 
 ---
 
-### 6. 多模态 RAG 概览
+<a id="s06"></a>
+
+## 06 · 多模态 RAG 概览
 
 ```
 多模态 RAG 架构:
@@ -556,7 +581,9 @@ image_emb = model.encode_image(["arch_diagram.png"])  # 图片向量
 
 ---
 
-### 7. RAG 生产环境 Checklist
+<a id="s07"></a>
+
+## 07 · RAG 生产环境 Checklist
 
 | 阶段 | Checklist 项目 |
 |------|---------------|
@@ -568,26 +595,30 @@ image_emb = model.encode_image(["arch_diagram.png"])  # 图片向量
 
 ---
 
-### 8. Day01-07 系列完整知识地图
+<a id="s08"></a>
+
+## 08 · RAG 检索与评估知识地图
 
 ```
-RAG 开发全系列知识地图 (Day 01 - Day 07)
+RAG 开发全系列知识地图 (23.01 - 23.07)
 │
-├── Day 01: RAG 基础 Pipeline (索引→检索→生成)
-├── Day 02: 文档处理与向量化 (分块/Embedding/向量DB)
-├── Day 03: 混合检索 (BM25 + Dense + RRF融合)
-├── Day 04: Reranking (Cross-encoder/ColBERT/Query变换)
-├── Day 05: 自纠正RAG (Self-RAG/CRAG/Adaptive RAG)
-├── Day 06: GraphRAG (知识图谱/多跳推理/全局摘要)
-└── Day 07: Agentic RAG + 评估体系 ← 本讲
+├── 23.01: RAG 基础 Pipeline (索引→检索→生成)
+├── 23.02: 文档处理与向量化 (分块/Embedding/向量DB)
+├── 23.03: 混合检索 (BM25 + Dense + RRF融合)
+├── 23.04: Reranking (Cross-encoder/ColBERT/Query变换)
+├── 23.05: 自纠正RAG (Self-RAG/CRAG/Adaptive RAG)
+├── 23.06: GraphRAG (知识图谱/多跳推理/全局摘要)
+└── 23.07: Agentic RAG + 评估体系 ← 本讲
 ```
 
 ---
 
-### 10. 知识地图总结
+<a id="s09"></a>
+
+## 09 · 知识地图总结
 
 ```
-Day 07 知识地图
+23.07 知识地图
 │
 ├── Agentic RAG
 │   ├── Agent作为控制中心，动态决策
@@ -611,9 +642,13 @@ Day 07 知识地图
 │
 └── 生产实践
     ├── 上线Checklist (索引/检索/生成/评估/监控)
-    └── 全系列知识串联 (Day01-07)
+    └── 全系列知识串联 (23.01–23.07)
 ```
 
 ---
 
-> **系列总结**: 从 Day 01 的基础 RAG Pipeline 到 Day 07 的 Agentic RAG 和系统化评估，我们完整学习了 RAG 开发的核心技术栈。在实际项目中，建议从简单的标准 RAG 开始，通过评估指标发现瓶颈，再逐步引入 Reranking、Query 变换、自纠正、GraphRAG 等高级技术。记住：**没有评估的优化是盲目的，没有业务场景的技术是空洞的**。
+> **系列总结**: 从 23.01 的基础 RAG Pipeline 到 23.07 的 Agentic RAG 和系统化评估，我们完整学习了 RAG 开发的核心技术栈。在实际项目中，建议从简单的标准 RAG 开始，通过评估指标发现瓶颈，再逐步引入 Reranking、Query 变换、自纠正、GraphRAG 等高级技术。记住：**没有评估的优化是盲目的，没有业务场景的技术是空洞的**。
+
+---
+
+[← 上一篇 · GraphRAG 与多跳检索](Day06-GraphRAG知识图谱增强.md) · [本单元目录](../../CATALOG.md#unit-23) · [下一篇 · Agent 与函数调用 →](../Agent开发/Day01-Agent基础与Function-Calling.md)

@@ -1,11 +1,30 @@
-## 慢查询优化 —— 从发现到根治的 MySQL 性能调优全链路
+# MySQL 慢查询与执行计划
 
->
-> **关联主题**：慢查询优化依赖 [[Day01-索引与B+树]] 的索引设计能力，排查锁等待需要 [[Day03-锁机制]] 知识，长事务引发的慢查询见 [[Day02-事务与MVCC]]，分库分表后的跨库查询优化见 [[Day04-高可用与分库分表]]。生产排查可复用到 [[百万并发秒杀系统]] 的性能压测。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 05 课
+
+> **学习目标**　从慢日志和 EXPLAIN 判断一次查询为什么扫描过多记录。
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 全景：慢查询优化方法论](#s01)
+- [02 · 慢查询日志](#s02)
+- [03 · Explain 详解（12 列逐列解读）](#s03)
+- [04 · 索引优化实战](#s04)
+- [05 · SQL 改写技巧](#s05)
+- [06 · 大表 DDL](#s06)
+- [07 · 生产排查 SOP](#s07)
+- [08 · 知识地图](#s08)
+
+</details>
+
+> **延伸阅读**　慢查询优化依赖 [MySQL 索引与 B+ 树](Day01-索引与B+树.md) 的索引设计能力，排查锁等待需要 [MySQL 锁与并发控制](Day03-锁机制.md) 知识，长事务引发的慢查询见 [MySQL 事务与 MVCC](Day02-事务与MVCC.md)，分库分表后的跨库查询优化见 [MySQL 高可用与分库分表](Day04-高可用与分库分表.md)。生产排查可复用到 [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) 的性能压测。
 
 ---
 
-### 零、全景：慢查询优化方法论
+<a id="s01"></a>
+
+## 01 · 全景：慢查询优化方法论
 
 ```mermaid
 graph LR
@@ -26,9 +45,11 @@ graph LR
 
 ---
 
-### 一、慢查询日志
+<a id="s02"></a>
 
-#### 1. 开启与配置
+## 02 · 慢查询日志
+
+### 开启与配置
 
 ```sql
 -- 动态开启（不需重启）
@@ -46,7 +67,7 @@ SET GLOBAL log_throttle_queries_not_using_indexes = 60; -- 每分钟最多 60 �
 | `log_queries_not_using_indexes` | OFF | **ON** | 未使用索引的查询也记录 |
 | `slow_query_log_file` | hostname-slow.log | 自定义路径 | 日志文件位置 |
 
-#### 2. mysqldumpslow 内置分析
+### mysqldumpslow 内置分析
 
 ```bash
 mysqldumpslow -s t -t 10 /var/log/mysql/slow.log   # 按总时间 Top 10
@@ -55,7 +76,7 @@ mysqldumpslow -s at -t 10 /var/log/mysql/slow.log  # 按平均时间 Top 10
 mysqldumpslow -s t -t 10 -g "JOIN" /var/log/mysql/slow.log  # 过滤含 JOIN
 ```
 
-#### 3. pt-query-digest 高级分析
+### pt-query-digest 高级分析
 
 ```bash
 # 安装
@@ -82,7 +103,9 @@ pt-query-digest --review h=127.0.0.1,D=slow_query,t=query_review \
 
 ---
 
-### 二、Explain 详解（12 列逐列解读）
+<a id="s03"></a>
+
+## 03 · Explain 详解（12 列逐列解读）
 
 ```sql
 EXPLAIN SELECT u.name, o.order_no
@@ -91,7 +114,7 @@ WHERE u.age > 25 AND o.status = 1
 ORDER BY o.create_time DESC LIMIT 10;
 ```
 
-#### 1. id & select_type
+### id & select_type
 
 | id 规则 | 说明 | select_type 常见值 |
 |---------|------|-------------------|
@@ -99,7 +122,7 @@ ORDER BY o.create_time DESC LIMIT 10;
 | id 不同 | 值越大优先级越高 | **PRIMARY**：最外层 / **SUBQUERY**：子查询 |
 | id 为 NULL | UNION 临时表 | **DERIVED**：FROM 子查询 / **UNION** |
 
-#### 2. type —— 访问类型（最重要）
+### type —— 访问类型（最重要）
 
 ```mermaid
 graph LR
@@ -121,18 +144,17 @@ graph LR
 | **index** | ⚠️ | 全索引扫描（遍历整棵索引树） | 无 WHERE 的 `COUNT(*)` |
 | **ALL** | ❌ | **全表扫描** | 无索引列条件查询 |
 
-
-#### 3. table & partitions
+### table & partitions
 
 - **table**：实际表名、别名或 `<derivedN>`（第 N 个派生表）、`<unionM,N>`（UNION 临时表）。
 - **partitions**：分区表命中的分区名，非分区表为 NULL。
 
-#### 4. possible_keys & key
+### possible_keys & key
 
 - **possible_keys**：优化器认为可能用到的索引。**key**：实际选择的索引，NULL = 没用索引。
 - possible_keys 有值但 key=NULL？优化器认为全表扫描更快，可用 `FORCE INDEX` 强制。
 
-#### 5. key_len —— 判断联合索引用了几列
+### key_len —— 判断联合索引用了几列
 
 ```
 key_len = 字段存储长度 + nullable(1B) + varchar前缀(2B)
@@ -156,16 +178,16 @@ EXPLAIN SELECT * FROM demo WHERE a = 1 AND c = 3;
 -- key_len: 4 → 仅 a（b 缺失，前缀断裂）⚠️
 ```
 
-#### 6. ref —— 关联条件引用
+### ref —— 关联条件引用
 
 显示与索引列比较的值来源：常量（`const`）、某表的列（`db.table.column`）、函数（`func`）。
 
-#### 7. rows & filtered
+### rows & filtered
 
 - **rows**：优化器估算扫描行数（非精确值），越大性能越差。
 - **filtered**：WHERE 过滤后剩余百分比。`rows × filtered%` ≈ 实际匹配行数。
 
-#### 8. Extra —— 额外信息（重要！）
+### Extra —— 额外信息（重要！）
 
 | Extra 值 | 状态 | 含义 |
 |----------|------|------|
@@ -189,9 +211,11 @@ graph TB
 
 ---
 
-### 三、索引优化实战
+<a id="s04"></a>
 
-#### 1. WHERE 函数导致索引失效
+## 04 · 索引优化实战
+
+### WHERE 函数导致索引失效
 
 ```sql
 -- ❌ 原 SQL（type: ALL, rows: 500000）
@@ -203,7 +227,7 @@ WHERE create_time >= '2024-01-15 00:00:00'
   AND create_time <  '2024-01-16 00:00:00';
 ```
 
-#### 2. ORDER BY 产生 filesort
+### ORDER BY 产生 filesort
 
 ```sql
 -- ❌ 现有 idx_status_amount(status, amount)，ORDER BY create_time → filesort
@@ -215,7 +239,7 @@ ALTER TABLE orders ADD INDEX idx_status_ctime (status, create_time);
 
 > **原则**：联合索引 = **WHERE 等值列 + ORDER BY 列**。
 
-#### 3. GROUP BY 产生 Using temporary
+### GROUP BY 产生 Using temporary
 
 ```sql
 -- ❌ 无合适索引（Using temporary + Using filesort）
@@ -226,7 +250,7 @@ ALTER TABLE orders ADD INDEX idx_ctime_uid (create_time, user_id);
 -- 利用索引有序性减少临时表开销
 ```
 
-#### 4. 深分页 LIMIT 100000, 10
+### 深分页 LIMIT 100000, 10
 
 **问题**：`LIMIT 100000, 10` 扫描 100010 行丢弃 100000 行，偏移量越大越慢。
 
@@ -248,7 +272,7 @@ SELECT * FROM orders WHERE id > 100010 ORDER BY id LIMIT 10;
 | **游标分页** | 性能 O(1) ✅ | 不支持跳页 |
 | `LIMIT offset` | 简单 | **深分页崩塌** ❌ |
 
-#### 5. IN vs EXISTS vs JOIN
+### IN vs EXISTS vs JOIN
 
 ```sql
 -- users 10 万行，orders 500 万行，查有订单的用户
@@ -264,9 +288,11 @@ SELECT DISTINCT u.* FROM users u INNER JOIN orders o ON u.id = o.user_id;
 
 ---
 
-### 四、SQL 改写技巧
+<a id="s05"></a>
 
-#### 1. COUNT(\*) vs COUNT(1) vs COUNT(column)
+## 05 · SQL 改写技巧
+
+### COUNT(\*) vs COUNT(1) vs COUNT(column)
 
 | 写法 | 含义 | 计算 NULL | 性能 |
 |------|------|----------|------|
@@ -276,7 +302,7 @@ SELECT DISTINCT u.* FROM users u INNER JOIN orders o ON u.id = o.user_id;
 
 > **结论**：`COUNT(*)` = `COUNT(1)`，别纠结。`COUNT(column)` 语义不同。
 
-#### 2. JOIN 优化：NLJ vs BNL vs Hash Join
+### JOIN 优化：NLJ vs BNL vs Hash Join
 
 | 算法 | 条件 | 复杂度 | 版本 |
 |------|------|--------|------|
@@ -286,7 +312,7 @@ SELECT DISTINCT u.* FROM users u INNER JOIN orders o ON u.id = o.user_id;
 
 > JOIN 关联字段**必须加索引**，确保走 NLJ。
 
-#### 3. 其他改写要点
+### 其他改写要点
 
 ```sql
 -- UNION ALL 替代 UNION（省去去重排序）
@@ -305,9 +331,11 @@ FIELDS TERMINATED BY ',' LINES TERMINATED BY '\n';
 
 ---
 
-### 五、大表 DDL
+<a id="s06"></a>
 
-#### 1. 直接 ALTER TABLE 的风险
+## 06 · 大表 DDL
+
+### 直接 ALTER TABLE 的风险
 
 ```mermaid
 graph LR
@@ -317,9 +345,9 @@ graph LR
     style DOWN fill:#fadbd8,stroke:#e74c3c,stroke-width:2px
 ```
 
-> MDL 锁细节见 [[Day03-锁机制]]。千万行大表直接 ALTER 可能阻塞数十分钟到数小时。
+> MDL 锁细节见 [MySQL 锁与并发控制](Day03-锁机制.md)。千万行大表直接 ALTER 可能阻塞数十分钟到数小时。
 
-#### 2. pt-online-schema-change
+### pt-online-schema-change
 
 **原理**：创建影子表 → 3 个触发器同步增量 → 分批拷贝 → rename。
 
@@ -345,7 +373,7 @@ pt-online-schema-change \
 
 **局限**：需要触发器 → 已有触发器的表不能用；表须有 PK 或 UNIQUE KEY。
 
-#### 3. gh-ost（无触发器，更安全）
+### gh-ost（无触发器，更安全）
 
 **原理**：模拟从库读 binlog 增量同步 + 分批拷贝 + 原子 rename。
 
@@ -361,7 +389,7 @@ gh-ost --host=127.0.0.1 --port=3306 --user=root --password=xxx \
 | **pt-osc** | 触发器 | ✅ 需要 | 不支持 | 传统方案 |
 | **gh-ost** | binlog | ❌ 无需 | ✅ 支持 | **生产首选** |
 
-#### 4. MySQL 8.0 Instant DDL
+### MySQL 8.0 Instant DDL
 
 ```sql
 ALTER TABLE orders ADD COLUMN remark VARCHAR(500), ALGORITHM=INSTANT;
@@ -392,15 +420,17 @@ graph TB
 
 ---
 
-### 六、生产排查 SOP
+<a id="s07"></a>
 
-#### 1. 排查流程
+## 07 · 生产排查 SOP
+
+### 排查流程
 
 ```mermaid
 graph TB
     ALERT["🚨 RT 飙升/超时"] --> PROC["① SHOW PROCESSLIST"]
     PROC --> Q1{"Locked/Waiting？"}
-    Q1 -->|"是"| LOCK["锁问题 → [[Day03-锁机制]]"]
+    Q1 -->|"是"| LOCK["锁问题 → 锁机制"]
     Q1 -->|"否"| Q2{"Sending data/Sorting？"}
     Q2 -->|"是"| SLOW["慢 SQL → EXPLAIN"]
     Q2 -->|"否"| SYS["系统层 → CPU/IO"]
@@ -409,7 +439,7 @@ graph TB
     style FIX fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. 常用诊断命令
+### 常用诊断命令
 
 ```sql
 SHOW FULL PROCESSLIST;                              -- 当前连接状态
@@ -424,7 +454,7 @@ FROM performance_schema.events_statements_summary_by_digest
 ORDER BY AVG_TIMER_WAIT DESC LIMIT 10;
 ```
 
-#### 3. 关键指标
+### 关键指标
 
 | 指标 | 正常 | 异常信号 | 排查方向 |
 |------|------|---------|---------|
@@ -432,30 +462,32 @@ ORDER BY AVG_TIMER_WAIT DESC LIMIT 10;
 | **Slow_queries 增速** | 稳定 | 突增 | 新 SQL/数据量暴涨 |
 | **Buffer Pool hit rate** | > 99% | < 95% | 内存不足/全表扫描 |
 | **Created_tmp_disk_tables** | 很低 | 快速增长 | GROUP BY/ORDER BY |
-| **Innodb_row_lock_waits** | 很低 | 快速增长 | 锁竞争 → [[Day03-锁机制]] |
+| **Innodb_row_lock_waits** | 很低 | 快速增长 | 锁竞争 → [MySQL 锁与并发控制](Day03-锁机制.md) |
 
 ---
 
-### 知识地图
+<a id="s08"></a>
 
-| Day | 主题 | 笔记链接 | 与慢查询优化的关联 |
+## 08 · 知识地图
+
+| 课次 | 主题 | 笔记链接 | 与慢查询优化的关联 |
 |-----|------|---------|------------------|
-| Day 1 | 索引与 B+ 树 | [[Day01-索引与B+树]] | 索引是优化第一手段，理解 B+ 树才能设计高效索引 |
-| Day 2 | 事务与 MVCC | [[Day02-事务与MVCC]] | 长事务致 undo log 膨胀、版本链过长拖慢查询 |
-| Day 3 | 锁机制 | [[Day03-锁机制]] | 锁等待是慢查询常见原因，MDL 锁是大表 DDL 风险 |
-| Day 4 | 高可用与分库分表 | [[Day04-高可用与分库分表]] | 读写分离分散压力，分库分表解决单表瓶颈 |
-| **Day 5** | **慢查询优化** | **📍 当前文档** | — |
-| Day 6 | Redis 数据结构 | [[Day06-数据结构底层实现]] | 热点缓存减轻 MySQL 查询压力 |
-| Day 7 | Redis 高可用 | [[Day07-持久化与高可用]] | 缓存层保障防穿透致 DB 慢查询 |
-| Day 8 | Redis 实战 | [[Day08-实战与性能优化]] | 缓存预热、热 Key 本地缓存减少 DB 访问 |
-| Day 9 | Kafka 架构 | [[Day09-架构与核心机制]] | 异步削峰减少数据库瞬时压力 |
-| Day 10 | Kafka 实战 | [[Day10-生产实战]] | 消费端批量写入优化 DB 写性能 |
-| Day 11 | MongoDB | [[Day11-MongoDB文档模型与引擎]] | 文档慢查询排查思路与 MySQL 类似 |
-| Day 12 | PostgreSQL | [[Day12-PostgreSQL与MySQL对比]] | PG EXPLAIN ANALYZE 与 MySQL EXPLAIN 对比 |
+| 13.01 | 索引与 B+ 树 | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | 索引是优化第一手段，理解 B+ 树才能设计高效索引 |
+| 13.02 | 事务与 MVCC | [MySQL 事务与 MVCC](Day02-事务与MVCC.md) | 长事务致 undo log 膨胀、版本链过长拖慢查询 |
+| 13.03 | 锁机制 | [MySQL 锁与并发控制](Day03-锁机制.md) | 锁等待是慢查询常见原因，MDL 锁是大表 DDL 风险 |
+| 13.04 | 高可用与分库分表 | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) | 读写分离分散压力，分库分表解决单表瓶颈 |
+| **13.05** | **慢查询优化** | **📍 当前文档** | — |
+| 13.06 | Redis 数据结构 | [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) | 热点缓存减轻 MySQL 查询压力 |
+| 13.07 | Redis 高可用 | [Redis 持久化与高可用](Day07-持久化与高可用.md) | 缓存层保障防穿透致 DB 慢查询 |
+| 13.08 | Redis 实战 | [Redis 性能调优与故障排查](Day08-实战与性能优化.md) | 缓存预热、热 Key 本地缓存减少 DB 访问 |
+| 13.09 | Kafka 架构 | [Kafka 分区、副本与消费组](Day09-架构与核心机制.md) | 异步削峰减少数据库瞬时压力 |
+| 13.10 | Kafka 实战 | [Kafka 可靠投递与积压处理](Day10-生产实战.md) | 消费端批量写入优化 DB 写性能 |
+| 13.11 | MongoDB | [MongoDB 文档建模与存储引擎](Day11-MongoDB文档模型与引擎.md) | 文档慢查询排查思路与 MySQL 类似 |
+| 13.12 | PostgreSQL | [PostgreSQL 与 MySQL 选型](Day12-PostgreSQL与MySQL对比.md) | PG EXPLAIN ANALYZE 与 MySQL EXPLAIN 对比 |
 
 ---
 
-> 📝 **Day 5 学习检查清单**：
+> 📝 **13.05 学习检查清单**：
 > - [ ] 能开启慢查询日志并用 pt-query-digest 分析 Top N
 > - [ ] 能逐列解读 Explain，重点掌握 type、key_len、Extra
 > - [ ] 能计算 key_len 判断联合索引用了几列
@@ -463,3 +495,7 @@ ORDER BY AVG_TIMER_WAIT DESC LIMIT 10;
 > - [ ] 能区分 IN / EXISTS / JOIN 的适用场景
 > - [ ] 能说出大表 DDL 三种方案及原理
 > - [ ] 能面对一条慢 SQL 给出结构化优化思路
+
+---
+
+[← 上一篇 · MySQL 高可用与分库分表](Day04-高可用与分库分表.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · Redis 数据结构与底层编码 →](Day06-数据结构底层实现.md)

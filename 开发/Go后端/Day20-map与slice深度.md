@@ -1,13 +1,16 @@
-## map 与 slice 深度
+# map 与 slice 的性能陷阱
 
->
-> **关联主题**：map 的并发安全需要锁——详见 [[锁]]。`sync.Map` 的实现涉及 atomic 操作。slice 的内存分配涉及逃逸分析——详见 [[Day19-GC与性能调优]]。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 06 课
+
+> **学习目标**　检查切片引用、扩容和 map 使用方式对内存的影响。
+
+> **延伸阅读**　map 的并发安全需要锁——详见 [锁](../../基础概念/锁.md)。`sync.Map` 的实现涉及 atomic 操作。slice 的内存分配涉及逃逸分析——详见 [Go GC 调优与 pprof 分析](Day19-GC与性能调优.md)。
 
 ---
 
-### 一、Slice 深度剖析
+## 01 · Slice 深度剖析
 
-#### Slice 的内部结构
+### Slice 的内部结构
 
 ```go
 // runtime/slice.go 中的定义
@@ -20,7 +23,7 @@ type slice struct {
 
 > Slice 本身只是一个**24 字节的 header**（指针 8B + len 8B + cap 8B），不包含数据。数据在底层数组中。
 
-#### Q1："slice append 什么时候触发扩容？"
+### Q1："slice append 什么时候触发扩容？"
 
 **当 `len == cap` 时**，`append` 会分配新的底层数组并拷贝旧数据：
 
@@ -43,8 +46,7 @@ for i := 0; i < 10; i++ {
 // ...
 ```
 
-
-#### Q2："slice 作为参数传递是值传递还是引用传递？"
+### Q2："slice 作为参数传递是值传递还是引用传递？"
 
 **值传递**——拷贝的是 24 字节的 header（array 指针 + len + cap），不是底层数组。
 
@@ -67,7 +69,7 @@ func main() {
 | `append(s, v)` 未扩容 | **不能** | 主调方的 len 没变（值拷贝） |
 | `append(s, v)` 扩容 | 不能 | 新数组，完全脱钩 |
 
-#### Q3："子切片会导致内存泄漏吗？"
+### Q3："子切片会导致内存泄漏吗？"
 
 **会**。子切片引用了原数组的一部分，但底层数组不会被 GC 回收：
 
@@ -85,7 +87,7 @@ func getLast3Fixed(data []byte) []byte {
 }
 ```
 
-#### Q4："nil slice 和空 slice 区别？"
+### Q4："nil slice 和空 slice 区别？"
 
 ```go
 var s1 []int         // nil slice: s1 == nil → true
@@ -105,9 +107,9 @@ s3 := make([]int, 0) // 空 slice: s3 == nil → false
 
 ---
 
-### 二、Map 深度剖析
+## 02 · Map 深度剖析
 
-#### Map 底层结构
+### Map 底层结构
 
 ```mermaid
 graph TB
@@ -141,7 +143,7 @@ graph TB
 - `tophash[8]` 存每个 key 的 hash 高 8 位，用于**快速筛选**避免逐个比较 key
 - 8 个槽满了 → 链接**溢出桶（overflow bucket）**
 
-#### Q1："map 扩容机制？"
+### Q1："map 扩容机制？"
 
 | 触发条件 | 扩容方式 | 目的 |
 |---------|---------|------|
@@ -150,7 +152,7 @@ graph TB
 
 > 扩容是**渐进式**的（类似 Redis rehash）——不是一次性迁移所有数据，每次读写操作迁移 1-2 个桶，避免长时间 STW。
 
-#### Q2："map 遍历为什么是无序的？"
+### Q2："map 遍历为什么是无序的？"
 
 ```go
 m := map[string]int{"a": 1, "b": 2, "c": 3}
@@ -161,7 +163,7 @@ for k, v := range m {
 
 **故意设计**：Go 在 `range` 开始时**随机选择起始桶和桶内偏移**。这是为了**防止程序员依赖遍历顺序**——因为扩容会改变顺序，如果代码依赖顺序就是潜在 bug。
 
-#### Q3："并发读写 map 会怎样？"
+### Q3："并发读写 map 会怎样？"
 
 ```go
 m := make(map[string]int)
@@ -182,7 +184,7 @@ go func() {
 
 **检测机制**：runtime 在 map 的 `hmap.flags` 中设置写标志位，并发读时检测到标志位 → 直接 fatal。这**不是 data race**（不需要 `-race` 就能检测），是 runtime 的硬保护。
 
-#### Q4："怎么实现并发安全的 map？"
+### Q4："怎么实现并发安全的 map？"
 
 | 方案 | 适用场景 | 性能 |
 |------|---------|------|
@@ -241,7 +243,7 @@ func (s *ShardedMap) Set(key string, val int) {
 
 ---
 
-### 三、`make` vs `new` vs 字面量
+## 03 · `make` vs `new` vs 字面量
 
 | 方式 | 返回类型 | 适用类型 | 初始化 |
 |------|---------|---------|--------|
@@ -261,7 +263,7 @@ m := make(map[string]int) // 已初始化，可直接使用
 
 ---
 
-### 四、预分配最佳实践
+## 04 · 预分配最佳实践
 
 ```go
 // benchmark 对比：预分配 vs 不预分配
@@ -283,3 +285,7 @@ func BenchmarkPrealloc(b *testing.B) {
 | Slice 预分配 | `make([]T, 0, estimatedCap)` | 避免多次扩容和拷贝 |
 | Map 预分配 | `make(map[K]V, estimatedSize)` | 减少 rehash 次数 |
 | 避免 map 值为指针 | `map[K]V` 而非 `map[K]*V` | 减少 GC 扫描压力 |
+
+---
+
+[← 上一篇 · Go GC 调优与 pprof 分析](Day19-GC与性能调优.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go 接口表示与反射 →](Day21-interface与反射.md)

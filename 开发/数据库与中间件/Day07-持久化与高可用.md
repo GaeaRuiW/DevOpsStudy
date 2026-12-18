@@ -1,13 +1,33 @@
-## Redis 持久化与高可用
+# Redis 持久化与高可用
 
->
-> **关联主题**：持久化依赖 [[Day06-数据结构底层实现]] 中的编码格式。性能调优见 [[Day08-实战与性能优化]]。分布式锁依赖主从与 Cluster 部署，见 [[分布式锁]]。缓存雪崩时 HA 是最后防线，见 [[缓存三大灾难]]。一致性模型关联 [[CAP与BASE]]。哨兵选举简化自 [[Raft]] 协议。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 07 课
+
+> **学习目标**　按故障恢复目标比较 RDB、AOF 和副本切换。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景：Redis 高可用演进路线](#s01)
+- [02 · RDB 持久化](#s02)
+- [03 · AOF 持久化](#s03)
+- [04 · 混合持久化（4.0+）](#s04)
+- [05 · 主从复制](#s05)
+- [06 · 哨兵模式（Sentinel）](#s06)
+- [07 · Redis Cluster](#s07)
+- [08 · 持久化与 HA 选型决策](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　持久化依赖 [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) 中的编码格式。性能调优见 [Redis 性能调优与故障排查](Day08-实战与性能优化.md)。分布式锁依赖主从与 Cluster 部署，见 [分布式锁](../分布式系统/分布式锁.md)。缓存雪崩时 HA 是最后防线，见 [缓存三大灾难](../分布式系统/缓存三大灾难.md)。一致性模型关联 [CAP与BASE](../分布式系统/CAP与BASE.md)。哨兵选举简化自 [Raft](../分布式系统/Raft.md) 协议。
 
 ---
 
-### 零、全景：Redis 高可用演进路线
+<a id="s01"></a>
 
-#### 1. 架构演进四阶段
+## 01 · 全景：Redis 高可用演进路线
+
+### 架构演进四阶段
 
 ```mermaid
 graph LR
@@ -23,7 +43,7 @@ graph LR
     style D fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 2. 持久化 vs 复制 vs 分片 总览
+### 持久化 vs 复制 vs 分片 总览
 
 | 维度 | **持久化（Persistence）** | **复制（Replication）** | **分片（Sharding）** |
 |------|-------------------------|----------------------|---------------------|
@@ -35,9 +55,11 @@ graph LR
 
 ---
 
-### 一、RDB 持久化
+<a id="s02"></a>
 
-#### 1. 核心原理：fork 子进程 + Copy-On-Write
+## 02 · RDB 持久化
+
+### 核心原理：fork 子进程 + Copy-On-Write
 
 RDB 通过生成某个时间点的内存快照（snapshot），将全量数据以二进制格式写入磁盘文件 `dump.rdb`。
 
@@ -58,7 +80,7 @@ graph TB
     style G fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. fork + COW 详解（Linux 内存管理）
+### fork + COW 详解（Linux 内存管理）
 
 ```
 fork() 前：
@@ -90,7 +112,7 @@ fork() 后（COW 前）：
 - COW 的额外内存开销取决于 BGSAVE 期间写操作量（最坏 2 倍）
 - Linux 建议关闭 THP（Transparent Huge Pages），否则 COW 粒度从 4KB 变为 2MB
 
-#### 3. SAVE vs BGSAVE
+### SAVE vs BGSAVE
 
 | 对比维度 | **SAVE** | **BGSAVE** |
 |---------|---------|-----------|
@@ -99,7 +121,7 @@ fork() 后（COW 前）：
 | 使用场景 | ❌ 生产禁用 | ✅ 生产标准方案 |
 | 触发方式 | 手动 `SAVE` | 手动 `BGSAVE` / 自动触发 |
 
-#### 4. RDB 文件结构
+### RDB 文件结构
 
 ```
 ┌───────────┬──────────┬──────────────┬──────────────┬──────┬───────────┐
@@ -112,7 +134,7 @@ fork() 后（COW 前）：
 - 包含过期时间、LRU/LFU 信息
 - 文件尾部有 8 字节 CRC64 校验，启动时自动校验
 
-#### 5. 触发时机
+### 触发时机
 
 ```bash
 # ① 自动触发：redis.conf 中 save 配置
@@ -131,7 +153,7 @@ SAVE             # 前台阻塞生成 RDB（禁用）
 # - FLUSHALL 时生成空 RDB（如果配置了 save 规则）
 ```
 
-#### 6. RDB 优缺点
+### RDB 优缺点
 
 | 优点 | 缺点 |
 |------|------|
@@ -142,15 +164,17 @@ SAVE             # 前台阻塞生成 RDB（禁用）
 
 ---
 
-### 二、AOF 持久化
+<a id="s03"></a>
 
-#### 1. 核心原理：写后日志
+## 03 · AOF 持久化
+
+### 核心原理：写后日志
 
 AOF（Append Only File）记录每条写命令，以 Redis 协议格式（RESP）追加到文件末尾。
 
 > 💡 **写后日志** vs MySQL 的写前日志（WAL）：Redis 先执行命令再记日志，保证只记录成功命令，且不阻塞当前命令。
 
-#### 2. AOF 写入三步流程
+### AOF 写入三步流程
 
 ```mermaid
 graph LR
@@ -166,7 +190,7 @@ graph LR
     style D fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 3. appendfsync 三种策略
+### appendfsync 三种策略
 
 | 策略 | **always** | **everysec** | **no** |
 |------|-----------|-------------|--------|
@@ -184,9 +208,9 @@ appendfsync everysec          # 推荐
 appendfilename "appendonly.aof"
 ```
 
-#### 4. AOF 重写（BGREWRITEAOF）
+### AOF 重写（BGREWRITEAOF）
 
-##### 为什么需要重写
+#### 为什么需要重写
 
 ```bash
 # 重写前的 AOF（冗余）：
@@ -203,7 +227,7 @@ SET counter 100
 
 AOF 文件只增不减，不断膨胀 → 重写将内存中的当前数据直接转为写命令，去掉冗余。
 
-##### 重写流程
+#### 重写流程
 
 ```mermaid
 graph TB
@@ -228,14 +252,14 @@ graph TB
 - 步骤⑦⑧期间主线程短暂阻塞（通常很短）
 - 重写不读旧 AOF，直接从内存生成
 
-##### 自动重写配置
+#### 自动重写配置
 
 ```bash
 auto-aof-rewrite-percentage 100   # AOF 文件比上次重写后增长 100% 时触发
 auto-aof-rewrite-min-size 64mb    # AOF 文件最小 64MB 才触发重写
 ```
 
-#### 5. AOF 7.0 Multi Part（MP-AOF）新特性
+### AOF 7.0 Multi Part（MP-AOF）新特性
 
 Redis 7.0 之前 AOF 是单文件；7.0+ 改为多文件模式：
 
@@ -254,9 +278,11 @@ appendonlydir/
 
 ---
 
-### 三、混合持久化（4.0+）
+<a id="s04"></a>
 
-#### 1. 设计思路
+## 04 · 混合持久化（4.0+）
+
+### 设计思路
 
 RDB 恢复快但数据丢失多，AOF 数据安全但恢复慢 → 混合持久化取两者之长。
 
@@ -265,7 +291,7 @@ RDB 恢复快但数据丢失多，AOF 数据安全但恢复慢 → 混合持久�
 aof-use-rdb-preamble yes   # 默认 yes（Redis 5.0+）
 ```
 
-#### 2. 文件格式
+### 文件格式
 
 ```
 ┌───────────────────────────────────────────┐
@@ -287,13 +313,13 @@ graph LR
     style B fill:#fdebd0,stroke:#e67e22
 ```
 
-#### 3. 恢复流程
+### 恢复流程
 
 1. 先加载 RDB 部分 → 快速恢复大量数据
 2. 再回放 AOF 部分 → 补齐增量数据
 3. 兼顾 RDB 的恢复速度 + AOF 的数据完整性
 
-#### 4. 生产推荐配置
+### 生产推荐配置
 
 ```bash
 # ===== 推荐生产持久化配置 =====
@@ -322,9 +348,11 @@ rdbchecksum yes                     # RDB 校验
 
 ---
 
-### 四、主从复制
+<a id="s05"></a>
 
-#### 1. 全量同步流程
+## 05 · 主从复制
+
+### 全量同步流程
 
 ```mermaid
 sequenceDiagram
@@ -346,7 +374,7 @@ sequenceDiagram
     M ->> S: ⑨ 持续传播写命令（异步）
 ```
 
-#### 2. 增量同步：repl_backlog_buffer
+### 增量同步：repl_backlog_buffer
 
 ```
 ┌────────────────────────────────────────────┐
@@ -373,7 +401,7 @@ repl-backlog-size 256mb        # 默认 1MB 太小！按写入量 × 断线容�
 repl-backlog-ttl 3600          # 所有从节点断开后 backlog 保留时间
 ```
 
-#### 3. 断线重连判断逻辑
+### 断线重连判断逻辑
 
 ```python
 def psync_handler(slave_runid, slave_offset):
@@ -389,7 +417,7 @@ def psync_handler(slave_runid, slave_offset):
     return "CONTINUE"
 ```
 
-#### 4. 主从复制的核心问题
+### 主从复制的核心问题
 
 | 问题 | **原因** | **后果** | **缓解方案** |
 |------|---------|---------|-------------|
@@ -407,9 +435,11 @@ min-replicas-max-lag 10          # 从节点延迟不超过 10 秒
 
 ---
 
-### 五、哨兵模式（Sentinel）
+<a id="s06"></a>
 
-#### 1. 三大核心功能
+## 06 · 哨兵模式（Sentinel）
+
+### 三大核心功能
 
 | 功能 | **说明** |
 |------|---------|
@@ -417,7 +447,7 @@ min-replicas-max-lag 10          # 从节点延迟不超过 10 秒
 | **通知（Notification）** | 通过 Pub/Sub 通知客户端主节点变更 |
 | **自动故障转移（Failover）** | 主节点宕机时自动选举新主 + 切换从节点 |
 
-#### 2. 主观下线 vs 客观下线
+### 主观下线 vs 客观下线
 
 ```mermaid
 graph TB
@@ -443,7 +473,7 @@ graph TB
 | 触发条件 | 超过 `down-after-milliseconds` 无响应 | 超过 quorum 个 SDOWN 投票 |
 | 适用对象 | 主节点 / 从节点 / Sentinel | ⚠️ 仅主节点（从节点不触发故障转移） |
 
-#### 3. 哨兵选举 Leader（Raft 简化版）
+### 哨兵选举 Leader（Raft 简化版）
 
 当主节点被标记为 ODOWN 后，Sentinel 之间选举一个 Leader 执行故障转移：
 
@@ -454,7 +484,7 @@ graph TB
 
 > 💡 与 Raft 的区别：Sentinel 选举不需要日志复制，仅用于选出执行 failover 的节点。
 
-#### 4. 新主节点选择算法
+### 新主节点选择算法
 
 Leader Sentinel 按以下优先级选择新主：
 
@@ -479,7 +509,7 @@ def select_new_master(slaves):
     return candidates[0]
 ```
 
-#### 5. 故障转移全流程
+### 故障转移全流程
 
 ```mermaid
 sequenceDiagram
@@ -506,7 +536,7 @@ sequenceDiagram
     end
 ```
 
-#### 6. 为什么哨兵最少部署 3 个
+### 为什么哨兵最少部署 3 个
 
 | 部署数量 | **quorum=2 的容错** | **Leader 选举** | **推荐？** |
 |---------|-------------------|----------------|-----------|
@@ -517,7 +547,7 @@ sequenceDiagram
 
 > 💡 Sentinel 选举需要 **半数以上**（N/2+1）投票。2 个 Sentinel 挂 1 个后只剩 1 个，无法获得 2/2+1=2 票。
 
-#### 7. sentinel.conf 关键配置
+### sentinel.conf 关键配置
 
 ```bash
 # sentinel.conf
@@ -534,9 +564,11 @@ sentinel client-reconfig-script mymaster /opt/redis/reconfig.sh
 
 ---
 
-### 六、Redis Cluster
+<a id="s07"></a>
 
-#### 1. 架构设计
+## 07 · Redis Cluster
+
+### 架构设计
 
 ```mermaid
 graph TB
@@ -568,7 +600,7 @@ graph TB
 - **16384 个 Hash Slot**：每个主节点负责一部分 slot
 - **每个主节点配从节点**：自动故障转移
 
-#### 2. 数据分片：CRC16(key) % 16384
+### 数据分片：CRC16(key) % 16384
 
 ```python
 def get_slot(key):
@@ -587,7 +619,7 @@ get_slot("{user}:1001")   # CRC16("user") % 16384
 get_slot("{user}:1002")   # CRC16("user") % 16384  → 同一 slot！
 ```
 
-#### 3. 节点间通信：Gossip 协议
+### 节点间通信：Gossip 协议
 
 | 消息类型 | **说明** | **频率** |
 |---------|---------|---------|
@@ -598,7 +630,7 @@ get_slot("{user}:1002")   # CRC16("user") % 16384  → 同一 slot！
 
 > ⚠️ Gossip 消息体包含 slot 位图（16384 bit = 2KB）。这也是 slot 数量为 16384 而非更大的原因之一——每条 Gossip 消息的心跳包需携带 slot 信息，16384 个 slot 占 2KB 合理，65536 个 slot 就需要 8KB。
 
-#### 4. 为什么是 16384 个 Slot
+### 为什么是 16384 个 Slot
 
 | 原因 | **说明** |
 |------|---------|
@@ -607,7 +639,7 @@ get_slot("{user}:1002")   # CRC16("user") % 16384  → 同一 slot！
 | **CRC16 范围** | CRC16 输出 16bit（0~65535），取模 16384（2^14）分布均匀 |
 | **内存效率** | 如果 65536 slot，每个 Gossip 消息增加 6KB（作者 antirez 的原话） |
 
-#### 5. 故障检测与转移
+### 故障检测与转移
 
 ```mermaid
 graph TB
@@ -629,7 +661,7 @@ graph TB
     style J fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 6. 集群扩容与缩容：Slot 迁移
+### 集群扩容与缩容：Slot 迁移
 
 ```bash
 # 扩容：添加新节点 + 迁移 slot
@@ -648,7 +680,7 @@ redis-cli --cluster reshard 待移除节点IP:端口
 redis-cli --cluster del-node 集群节点IP:端口 待移除节点ID
 ```
 
-#### 7. Smart Client：MOVED / ASK 重定向
+### Smart Client：MOVED / ASK 重定向
 
 ```mermaid
 graph TB
@@ -670,7 +702,7 @@ graph TB
 | 客户端行为 | ✅ 更新本地 slot 映射表 | ⚠️ 仅本次请求重定向，不更新映射 |
 | 后续请求 | 直接发给新节点 | 仍发给原节点 |
 
-#### 8. Cluster 的限制
+### Cluster 的限制
 
 | 限制 | **说明** | **解决方案** |
 |------|---------|-------------|
@@ -680,7 +712,7 @@ graph TB
 | ❌ 大批量 key 操作 | `KEYS *` 只扫描当前节点 | ✅ 遍历所有节点 / SCAN |
 | ⚠️ 单 key 不可拆分 | 单个大 key 无法分散到多节点 | ✅ 应用层拆分大 key |
 
-#### 9. Hash Tag 详解
+### Hash Tag 详解
 
 ```bash
 # Hash Tag：{} 内的部分用于计算 slot
@@ -697,7 +729,7 @@ EXEC   # ✅ 同 slot，事务成功
 
 > ⚠️ Hash Tag 的风险：如果大量 key 使用相同 tag，会导致数据倾斜（热点 slot）。
 
-#### 10. 生产集群规划
+### 生产集群规划
 
 ```yaml
 # 最小生产集群：3 主 3 从
@@ -727,9 +759,11 @@ redis-cli -c -h 192.168.1.11 CLUSTER NODES
 
 ---
 
-### 七、持久化与 HA 选型决策
+<a id="s08"></a>
 
-#### 1. 决策树
+## 08 · 持久化与 HA 选型决策
+
+### 决策树
 
 ```mermaid
 graph TD
@@ -748,7 +782,7 @@ graph TD
     style A4 fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. 场景推荐方案
+### 场景推荐方案
 
 | 场景 | **推荐方案** | **持久化** | **说明** |
 |------|------------|-----------|---------|
@@ -759,7 +793,7 @@ graph TD
 | 大规模缓存（>32GB） | Cluster | 混合持久化 | 水平扩展 + HA |
 | 电商秒杀库存 | Cluster | 混合持久化 + MySQL 兜底 | 高并发 + 数据安全 |
 
-#### 3. 云 Redis 的 HA 能力
+### 云 Redis 的 HA 能力
 
 | 云服务 | **高可用实现** | **持久化** | **特点** |
 |--------|-------------|-----------|---------|
@@ -767,25 +801,25 @@ graph TD
 | 阿里云 Redis | 主从版/集群版/读写分离版 | 自动 AOF + RDB 备份 | ✅ 秒级切换 |
 | 腾讯云 Redis | 标准版/集群版/只读实例 | 自动持久化 + 备份 | ✅ DTS 迁移工具 |
 
-
 ---
 
-### 知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 | 主题 | 关键内容 | 关联笔记 |
 |------|---------|---------|
-| RDB 持久化 | fork + COW 原理、BGSAVE 触发时机 | [[Day06-数据结构底层实现]] |
-| AOF 持久化 | appendfsync 策略、重写流程、MP-AOF | [[Day08-实战与性能优化]] |
-| 混合持久化 | RDB 头 + AOF 尾、生产推荐配置 | [[Day08-实战与性能优化]] |
-| 主从复制 | 全量/增量同步、repl_backlog | [[CAP与BASE]] |
-| 哨兵模式 | SDOWN/ODOWN、Leader 选举、故障转移 | [[Raft]] |
-| Redis Cluster | 16384 slot、Gossip、MOVED/ASK | [[分布式锁]] |
-| 持久化选型 | 决策树、场景推荐 | [[缓存三大灾难]] |
-| fork 与内存 | THP 影响、COW 内存翻倍 | [[Day06-数据结构底层实现]] |
-| 脑裂防护 | min-replicas 配置 | [[CAP与BASE]] |
-| 云 Redis HA | ElastiCache / 阿里云 / 腾讯云 | [[Day04-高可用与分库分表]] |
+| RDB 持久化 | fork + COW 原理、BGSAVE 触发时机 | [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) |
+| AOF 持久化 | appendfsync 策略、重写流程、MP-AOF | [Redis 性能调优与故障排查](Day08-实战与性能优化.md) |
+| 混合持久化 | RDB 头 + AOF 尾、生产推荐配置 | [Redis 性能调优与故障排查](Day08-实战与性能优化.md) |
+| 主从复制 | 全量/增量同步、repl_backlog | [CAP与BASE](../分布式系统/CAP与BASE.md) |
+| 哨兵模式 | SDOWN/ODOWN、Leader 选举、故障转移 | [Raft](../分布式系统/Raft.md) |
+| Redis Cluster | 16384 slot、Gossip、MOVED/ASK | [分布式锁](../分布式系统/分布式锁.md) |
+| 持久化选型 | 决策树、场景推荐 | [缓存三大灾难](../分布式系统/缓存三大灾难.md) |
+| fork 与内存 | THP 影响、COW 内存翻倍 | [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) |
+| 脑裂防护 | min-replicas 配置 | [CAP与BASE](../分布式系统/CAP与BASE.md) |
+| 云 Redis HA | ElastiCache / 阿里云 / 腾讯云 | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) |
 
 ---
 
-> 📅 **Day 7 / 12** — 数据库与中间件系列
-> ⬅️ 上一篇：[[Day06-数据结构底层实现]]　|　➡️ 下一篇：[[Day08-实战与性能优化]]
+[← 上一篇 · Redis 数据结构与底层编码](Day06-数据结构底层实现.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · Redis 性能调优与故障排查 →](Day08-实战与性能优化.md)

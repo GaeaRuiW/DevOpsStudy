@@ -1,14 +1,29 @@
-# Day06 - GPU 基础设施与集群编排
+# GPU 集群资源与工作负载编排
 
-> 本篇为 AI Infra 7 天系列第 6 天，聚焦 GPU 硬件架构、代际演进、互联技术、
-> Kubernetes GPU 调度、分布式推理编排（NVIDIA Dynamo / llm-d）、云 vs 自建集群
-> 选型以及 GPU 监控与成本优化。掌握这些知识是构建高性能 AI 基础设施的核心前提。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [22 AI 基础设施与平台设计](../../CATALOG.md#unit-22) · 第 06 课
 
----
+> **学习目标**　如何向集群声明 GPU 需求并验证设备可用性？
 
-## 1. GPU 架构基础
+<details>
+<summary>本篇目录 · 9 节</summary>
 
-### 1.1 GPU vs CPU：并行计算 vs 串行计算
+- [01 · GPU 架构基础](#s01)
+- [02 · NVIDIA GPU 代际演进](#s02)
+- [03 · GPU 互联技术](#s03)
+- [04 · Kubernetes GPU 调度](#s04)
+- [05 · NVIDIA Dynamo：分布式推理编排](#s05)
+- [06 · llm-d：Kubernetes 原生推理栈](#s06)
+- [07 · 云 vs 自建 GPU 集群](#s07)
+- [08 · GPU 监控与成本优化](#s08)
+- [09 · 知识图谱](#s09)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · GPU 架构基础
+
+### GPU vs CPU：并行计算 vs 串行计算
 
 > CPU 是"几个博士解复杂题"，GPU 是"几千个小学生同时做加法"。
 
@@ -45,7 +60,7 @@ GPU 执行模型（大规模并行）:
 └──────────────────────────────────────────────┘
 ```
 
-### 1.2 CUDA Core：通用浮点计算单元
+### CUDA Core：通用浮点计算单元
 
 CUDA Core 是 NVIDIA GPU 中的基本计算单元，每个 CUDA Core 可以在一个时钟周期内完成一次浮点乘加（FMA）运算。
 
@@ -67,7 +82,7 @@ CUDA Core 工作原理:
 > **关键概念**：GPU 上的最小调度单位是 **Warp**（32 个线程），
 > 一个 Warp 中的所有线程执行相同指令（SIMT 模型）。
 
-### 1.3 Tensor Core：矩阵乘法加速引擎
+### Tensor Core：矩阵乘法加速引擎
 
 Tensor Core 是专门为矩阵乘法累加（MMA, Matrix Multiply-Accumulate）设计的硬件单元，
 一个时钟周期内完成一次 **4×4 矩阵乘加**运算。
@@ -113,7 +128,7 @@ FP8  (8 bit) :  E4M3 或 E5M2                     → H100+ 推理加速
 FP4  (4 bit) :  E2M1                              → B200 极致量化
 ```
 
-### 1.4 HBM（High Bandwidth Memory）：高带宽显存
+### HBM（High Bandwidth Memory）：高带宽显存
 
 HBM 是 GPU 显存的核心技术，通过 **3D 堆叠 + 硅中介层（Si Interposer）** 实现超高带宽。
 
@@ -155,7 +170,7 @@ HBM 3D 堆叠结构:
 >
 > 这就是为什么 H200 仅增加显存和带宽（计算不变）就能显著提升推理性能。
 
-### 1.5 SM（Streaming Multiprocessor）结构
+### SM（Streaming Multiprocessor）结构
 
 SM 是 GPU 的基本执行单元，包含计算核心、缓存、调度器等。
 
@@ -188,9 +203,11 @@ H100 全芯片: 132 个 SM × 128 CUDA Cores = 16,896 CUDA Cores
 
 ---
 
-## 2. NVIDIA GPU 代际演进
+<a id="s02"></a>
 
-### 2.1 核心参数对比
+## 02 · NVIDIA GPU 代际演进
+
+### 核心参数对比
 
 | GPU | 架构 | 显存 | HBM 带宽 | FP16 TFLOPS | FP8 TFLOPS | Tensor Core | 发布年 |
 |-----|------|------|----------|-------------|------------|-------------|--------|
@@ -203,7 +220,7 @@ H100 全芯片: 132 个 SM × 128 CUDA Cores = 16,896 CUDA Cores
 > **GB200 NVL72** 是一个完整机柜级系统：72 块 B200 GPU + 36 块 Grace CPU，
 > 通过 NVLink 5.0 全互联，组成一个统一的"超级 GPU"。
 
-### 2.2 每代关键升级详解
+### 每代关键升级详解
 
 ```
 代际演进路线:
@@ -241,7 +258,7 @@ H100 全芯片: 132 个 SM × 128 CUDA Cores = 16,896 CUDA Cores
   GB200 NVL72 (Blackwell Ultra, 2025)
 ```
 
-### 2.3 选型指南
+### 选型指南
 
 | 使用场景 | 推荐 GPU | 理由 |
 |---------|---------|------|
@@ -254,9 +271,11 @@ H100 全芯片: 132 个 SM × 128 CUDA Cores = 16,896 CUDA Cores
 
 ---
 
-## 3. GPU 互联技术
+<a id="s03"></a>
 
-### 3.1 NVLink：GPU 间高速互联
+## 03 · GPU 互联技术
+
+### NVLink：GPU 间高速互联
 
 NVLink 是 NVIDIA 专有的 GPU 间点对点互联技术，提供远超 PCIe 的带宽。
 
@@ -266,7 +285,7 @@ NVLink 是 NVIDIA 专有的 GPU 间点对点互联技术，提供远超 PCIe 的
 | NVLink 4.0 | H100 | 50 GB/s | 18 | 900 GB/s |
 | NVLink 5.0 | B200 | 100 GB/s | 18 | 1,800 GB/s |
 
-### 3.2 NVSwitch：全互联拓扑
+### NVSwitch：全互联拓扑
 
 NVSwitch 是连接多 GPU 的交换芯片，实现 **any-to-any** 全互联。
 
@@ -288,7 +307,7 @@ NVSwitch 是连接多 GPU 的交换芯片，实现 **any-to-any** 全互联。
   优势: 所有 GPU 对之间带宽相同，延迟一致
 ```
 
-### 3.3 PCIe：标准总线接口
+### PCIe：标准总线接口
 
 | PCIe 版本 | 单通道带宽 | x16 双向带宽 | 典型用途 |
 |----------|----------|------------|---------|
@@ -299,7 +318,7 @@ NVSwitch 是连接多 GPU 的交换芯片，实现 **any-to-any** 全互联。
 > **NVLink vs PCIe**：NVLink 4.0（900 GB/s）是 PCIe Gen5（128 GB/s）的 **7 倍**。
 > 因此 **Tensor Parallelism 必须使用 NVLink**，跨 PCIe 做 TP 会严重拖慢训练/推理。
 
-### 3.4 InfiniBand：跨节点高速网络
+### InfiniBand：跨节点高速网络
 
 InfiniBand（IB）是数据中心高性能计算的标准网络，提供低延迟 RDMA。
 
@@ -309,7 +328,7 @@ InfiniBand（IB）是数据中心高性能计算的标准网络，提供低延�
 | NDR | 400 Gbps | 50 GB/s | H100 时代 |
 | XDR | 800 Gbps | 100 GB/s | B200 时代 |
 
-### 3.5 RoCE（RDMA over Converged Ethernet）
+### RoCE（RDMA over Converged Ethernet）
 
 RoCE 是在标准以太网上实现 RDMA 的技术，是 InfiniBand 的替代方案。
 
@@ -322,7 +341,7 @@ RoCE 是在标准以太网上实现 RDMA 的技术，是 InfiniBand 的替代方
 | 部署复杂度 | 中 | 高（网络调优） |
 | 适用场景 | 超大规模训练 | 中等规模 / 云环境 |
 
-### 3.6 节点内 + 节点间拓扑全景
+### 节点内 + 节点间拓扑全景
 
 ```
 单节点 DGX H100 (8×H100 SXM):
@@ -367,9 +386,11 @@ RoCE 是在标准以太网上实现 RDMA 的技术，是 InfiniBand 的替代方
 
 ---
 
-## 4. Kubernetes GPU 调度
+<a id="s04"></a>
 
-### 4.1 NVIDIA GPU Operator：自动化 GPU 栈管理
+## 04 · Kubernetes GPU 调度
+
+### NVIDIA GPU Operator：自动化 GPU 栈管理
 
 GPU Operator 以 **Operator 模式** 自动在 K8s 集群中部署和管理完整的 GPU 软件栈。
 
@@ -414,7 +435,7 @@ kubectl get pods -n gpu-operator
 kubectl get nodes -o json | jq '.items[].status.allocatable["nvidia.com/gpu"]'
 ```
 
-### 4.2 Device Plugin：GPU 资源注册
+### Device Plugin：GPU 资源注册
 
 Device Plugin 将物理 GPU 注册为 K8s 可调度资源 `nvidia.com/gpu`。
 
@@ -437,9 +458,9 @@ Device Plugin 工作流:
   └──────────────┘
 ```
 
-### 4.3 GPU 调度策略
+### GPU 调度策略
 
-#### 4.3.1 独占模式（默认）
+#### 独占模式（默认）
 
 一个 Pod 申请 N 个完整 GPU，独占使用。
 
@@ -470,7 +491,7 @@ spec:
     - containerPort: 8000
 ```
 
-#### 4.3.2 MIG（Multi-Instance GPU）模式
+#### MIG（Multi-Instance GPU）模式
 
 将一块 H100 切分为最多 7 个独立 GPU 实例，每个实例有独立的显存、L2 缓存和计算资源。
 
@@ -533,7 +554,7 @@ spec:
         nvidia.com/mig-1g.10gb: 1   # 申请 1 个 MIG 小实例
 ```
 
-#### 4.3.3 时分复用（Time-Slicing）
+#### 时分复用（Time-Slicing）
 
 多个 Pod 共享同一块 GPU，通过时间切片轮流使用。
 
@@ -566,7 +587,7 @@ data:
 > | MIG | 硬件隔离 | 是 | 极小 | 多小模型/多租户 |
 > | Time-Slicing | 无隔离 | 否 | 中等 | 开发/测试/轻负载 |
 
-### 4.4 GPU 拓扑感知调度
+### GPU 拓扑感知调度
 
 ```yaml
 # 使用 nodeSelector 选择特定 GPU 型号
@@ -611,9 +632,11 @@ get_gpu_topology()
 
 ---
 
-## 5. NVIDIA Dynamo：分布式推理编排
+<a id="s05"></a>
 
-### 5.1 概述
+## 05 · NVIDIA Dynamo：分布式推理编排
+
+### 概述
 
 NVIDIA Dynamo 是 2025 年开源的**分布式推理编排框架**，专为大规模 LLM 推理设计，
 解决了传统推理框架在多节点、多 GPU 场景下的调度效率问题。
@@ -651,9 +674,9 @@ Dynamo 架构:
               (NVLink / InfiniBand)
 ```
 
-### 5.2 核心能力详解
+### 核心能力详解
 
-#### 5.2.1 PD Disaggregation（Prefill/Decode 分离）
+#### PD Disaggregation（Prefill/Decode 分离）
 
 ```
 传统模式（Prefill 和 Decode 混合）:
@@ -683,7 +706,7 @@ Dynamo PD 分离模式:
 > - 混合运行时，长 Prefill 会阻塞 Decode，导致 TTFT / TPOT 都变差
 > - 分离后可以针对不同阶段选择最优硬件和配置
 
-#### 5.2.2 Smart Routing：智能路由
+#### Smart Routing：智能路由
 
 ```python
 # Dynamo 智能路由的核心逻辑（简化伪代码）
@@ -711,7 +734,7 @@ class DynamoRouter:
         return best_worker
 ```
 
-#### 5.2.3 KV Cache 分层 Offloading
+#### KV Cache 分层 Offloading
 
 ```
 KV Cache 分层存储:
@@ -733,7 +756,7 @@ KV Cache 分层存储:
   - 新请求匹配已缓存前缀 → 从 DRAM/SSD 加载回 GPU
 ```
 
-#### 5.2.4 Wide Expert Parallel（MoE 模型优化）
+#### Wide Expert Parallel（MoE 模型优化）
 
 ```
 MoE (Mixture of Experts) 模型的专家并行:
@@ -750,7 +773,7 @@ Dynamo Wide EP（跨更多 GPU 分布专家）:
   - GB200 NVL72 上 MoE 模型吞吐提升 7x
 ```
 
-### 5.3 Dynamo 与推理引擎的关系
+### Dynamo 与推理引擎的关系
 
 ```
 Dynamo 是编排层，不是推理引擎:
@@ -774,9 +797,11 @@ Dynamo 负责: 请求路由、PD 分离、KV Cache 管理、多节点编排
 
 ---
 
-## 6. llm-d：Kubernetes 原生推理栈
+<a id="s06"></a>
 
-### 6.1 核心理念
+## 06 · llm-d：Kubernetes 原生推理栈
+
+### 核心理念
 
 llm-d 的目标是在 Kubernetes 上实现 **SOTA（State-of-the-Art）推理性能**，
 将 NVIDIA Dynamo 的高级推理能力与 K8s 云原生生态深度整合。
@@ -803,9 +828,9 @@ llm-d 架构:
 └──────────────────────────────────────────────────────────┘
 ```
 
-### 6.2 四大主题
+### 四大主题
 
-#### 6.2.1 Intelligent Routing：智能路由
+#### Intelligent Routing：智能路由
 
 ```yaml
 # llm-d InferencePool 定义
@@ -842,7 +867,7 @@ spec:
       name: llama-70b-pool
 ```
 
-#### 6.2.2 KV Cache Management：全局 KV Cache 管理
+#### KV Cache Management：全局 KV Cache 管理
 
 ```
 llm-d KV Cache 全局索引:
@@ -864,7 +889,7 @@ llm-d KV Cache 全局索引:
 └──────┘   └──────┘   └──────┘
 ```
 
-#### 6.2.3 Large Model Serving：PD 分离 + Expert Parallel
+#### Large Model Serving：PD 分离 + Expert Parallel
 
 ```yaml
 # Prefill Worker 部署
@@ -916,7 +941,7 @@ spec:
         - "--enable-disagg=decode"
 ```
 
-#### 6.2.4 Operational Excellence：运维卓越
+#### Operational Excellence：运维卓越
 
 ```yaml
 # 基于 GPU 利用率的 HPA 自动扩缩容
@@ -963,9 +988,11 @@ spec:
 
 ---
 
-## 7. 云 vs 自建 GPU 集群
+<a id="s07"></a>
 
-### 7.1 全面对比
+## 07 · 云 vs 自建 GPU 集群
+
+### 全面对比
 
 | 维度 | 云 GPU (AWS/GCP/Azure) | 自建集群 |
 |------|----------------------|---------|
@@ -978,7 +1005,7 @@ spec:
 | 网络互联 | 受限于云商方案 | 自定义（IB/RoCE） |
 | 定制化 | 有限 | 完全灵活 |
 
-### 7.2 成本分析
+### 成本分析
 
 ```python
 # GPU 集群成本对比计算
@@ -1035,7 +1062,7 @@ cost_comparison()
 # 节省比例（vs 云按需）: 70%
 ```
 
-### 7.3 混合策略
+### 混合策略
 
 ```
 最佳实践: 常驻负载自建 + 峰值弹性上云
@@ -1069,7 +1096,7 @@ cost_comparison()
   └──────────────────────────────────────────┘
 ```
 
-### 7.4 云 GPU 选型建议
+### 云 GPU 选型建议
 
 | 云厂商 | GPU 实例 | GPU 型号 | 特点 |
 |-------|---------|---------|------|
@@ -1103,9 +1130,11 @@ aws ec2 request-spot-instances \
 
 ---
 
-## 8. GPU 监控与成本优化
+<a id="s08"></a>
 
-### 8.1 nvidia-smi：基础监控
+## 08 · GPU 监控与成本优化
+
+### nvidia-smi：基础监控
 
 ```bash
 # 基础 GPU 状态查看
@@ -1131,7 +1160,7 @@ nvidia-smi nvlink -s -i 0
 nvidia-smi nvlink -gt d -i 0
 ```
 
-### 8.2 DCGM（Data Center GPU Manager）：企业级监控
+### DCGM（Data Center GPU Manager）：企业级监控
 
 ```bash
 # 安装 DCGM
@@ -1156,7 +1185,7 @@ dcgmi dmon -e 155,156,203,204,1001,1002,1003,1004 -d 1000
 # 1001-1004: NVLink 吞吐
 ```
 
-### 8.3 Prometheus + Grafana 集成
+### Prometheus + Grafana 集成
 
 ```yaml
 # DCGM Exporter 部署（通常由 GPU Operator 自动部署）
@@ -1239,7 +1268,7 @@ rate(vllm:num_generation_tokens_total[5m])
 vllm:num_requests_waiting
 ```
 
-### 8.4 成本优化策略
+### 成本优化策略
 
 ```
 GPU 成本优化策略全景:
@@ -1303,7 +1332,7 @@ quantization_impact()
 # FP4      0.5          35          GB 1×A100-80GB（B200 加速）
 ```
 
-### 8.5 GPU 故障排查
+### GPU 故障排查
 
 ```bash
 # 常见 XID 错误及处理
@@ -1328,7 +1357,9 @@ sudo lspci -vvv -s $(nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader | h
 
 ---
 
-## 知识图谱
+<a id="s09"></a>
+
+## 09 · 知识图谱
 
 ```
 GPU 基础设施与集群编排 知识体系:
@@ -1379,7 +1410,7 @@ GPU 基础设施与集群编排 知识体系:
 
 ---
 
-> **Day06 核心要点回顾**：
+> **22.06 核心要点回顾**：
 > 1. GPU 算力由 **CUDA Core（通用计算）+ Tensor Core（矩阵加速）** 构成，HBM 带宽决定推理上限
 > 2. GPU 代际从 A100→H100→H200→B200 演进，**每代在带宽/显存/精度/互联上全面升级**
 > 3. **NVLink 用于节点内 GPU 互联，InfiniBand 用于节点间**，TP 必须走 NVLink
@@ -1388,3 +1419,7 @@ GPU 基础设施与集群编排 知识体系:
 > 6. **llm-d 将 Dynamo 能力融入 K8s 原生体系**，基于 Gateway API + 自定义 EPP
 > 7. 自建 vs 云 GPU 的最佳实践是**混合策略**：常驻自建 + 峰值上云
 > 8. GPU 监控以 **DCGM + Prometheus + Grafana** 为核心，关注利用率/温度/ECC/功耗
+
+---
+
+[← 上一篇 · 分布式训练与参数高效微调](Day05-分布式训练与参数高效微调.md) · [本单元目录](../../CATALOG.md#unit-22) · [下一篇 · LLMOps 与边缘部署 →](Day07-LLMOps生产运维与边缘部署.md)

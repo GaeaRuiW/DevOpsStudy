@@ -1,12 +1,33 @@
-## Incident Response 与 RCA —— 故障分级 / 标准流程 / 止血手段 / 混沌工程 / 告警工程
+# 事件处置与根因分析
 
-> **关联主题**：[[Kubernetes生产排障Runbook]] · [[Linux网络与系统排障]] · [[混沌工程与故障注入]] · [[可观测性]] · [[系统设计]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [11 可观测性与可靠性](../../CATALOG.md#unit-11) · 第 06 课
+
+> **学习目标**　从故障时间线中区分止损措施和长期改进。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · Incident Response 目标与标准流程](#s02)
+- [03 · Triage 与 Mitigation](#s03)
+- [04 · RCA 与 Postmortem](#s04)
+- [05 · 告警工程](#s05)
+- [06 · On-Call 与事故指挥系统](#s06)
+- [07 · 事故自动化与 SLO/Error Budget](#s07)
+- [08 · 事故数据分析与完整案例](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Kubernetes生产排障Runbook](../kubernetes/Kubernetes生产排障Runbook.md) · [Linux网络与系统排障](../操作系统/Linux网络与系统排障.md) · [混沌工程与故障注入](混沌工程与故障注入.md) · [可观测性](OpenTelemetry生产实战.md) · [系统设计](../系统设计/百万并发秒杀系统.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
 
-#### 事故生命周期
+## 01 · 全景图
+
+### 事故生命周期
 
 ```mermaid
 flowchart LR
@@ -25,7 +46,7 @@ flowchart LR
     style PR fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-#### 故障分级速查表
+### 故障分级速查表
 
 | 级别 | 影响范围 | 响应时间 | 升级链 | 沟通要求 |
 |------|---------|---------|--------|---------|
@@ -38,7 +59,9 @@ flowchart LR
 
 ---
 
-### 一、Incident Response 目标与标准流程
+<a id="s02"></a>
+
+## 02 · Incident Response 目标与标准流程
 
 线上故障处理不是为了证明谁对谁错，核心目标是 **MTTR 最小化**——按优先级完成三件事：
 
@@ -54,8 +77,7 @@ flowchart LR
 
 ✅ **正确做法**：先 rollback / scale out / disable feature / traffic shift，恢复后再做深度 RCA。
 
-
-#### 标准处理流程
+### 标准处理流程
 
 ```text
 Detection → Triage → Mitigation → Resolution → Postmortem → Prevention
@@ -72,7 +94,9 @@ Detection → Triage → Mitigation → Resolution → Postmortem → Prevention
 
 ---
 
-### 二、Triage 与 Mitigation
+<a id="s03"></a>
+
+## 03 · Triage 与 Mitigation
 
 收到告警后，**不要立即开始排查代码**，先用 **Triage 六问法** 建立全局认知：
 
@@ -85,8 +109,7 @@ Detection → Triage → Mitigation → Resolution → Postmortem → Prevention
 | 5 | 谁是 Incident Commander？谁负责沟通？谁负责排查？ | 明确角色分工 |
 | 6 | 是否需要升级到 P0/P1？ | 触发升级流程 |
 
-
-#### 止血手段决策表
+### 止血手段决策表
 
 | 场景 | 止血方式 | 典型命令 / 操作 | 风险提醒 |
 |------|---------|----------------|---------|
@@ -99,7 +122,7 @@ Detection → Triage → Mitigation → Resolution → Postmortem → Prevention
 | 配置错误导致异常 | **Feature Flag** | LaunchDarkly / ConfigMap 回滚 | ⚠️ 缓存可能延迟生效 |
 | 证书过期 | **紧急续签** | cert-manager 手动触发 / 手动替换证书 | ⚠️ 多个 endpoint 都要更新 |
 
-#### 止血原则
+### 止血原则
 
 > "止血动作要 **低风险、可回滚、可验证**。宁可选择效果稍差但安全的手段，也不要冒险做大范围变更。"
 
@@ -111,9 +134,11 @@ Detection → Triage → Mitigation → Resolution → Postmortem → Prevention
 
 ---
 
-### 三、RCA 与 Postmortem
+<a id="s04"></a>
 
-#### 5 Whys 方法
+## 04 · RCA 与 Postmortem
+
+### 5 Whys 方法
 
 RCA 不是写"因为代码 bug"。**要追到系统层根因**——为什么系统允许这个错误进入生产？
 
@@ -142,7 +167,7 @@ Why5：压测环境没有覆盖大文件加载场景
 5. 发布前增加 canary 观察窗口至 30min（Owner: DevOps, Due: 1 week）
 ```
 
-#### 根因分类体系
+### 根因分类体系
 
 | 分类 | 占比（行业参考） | 典型案例 |
 |------|----------------|---------|
@@ -152,7 +177,7 @@ Why5：压测环境没有覆盖大文件加载场景
 | 👤 **人为操作** | ~10% | 误删资源、跳过发布流程、手动修改生产数据 |
 | 🌐 **第三方依赖** | ~10% | 外部 API 不可用、CDN 故障、DNS 提供商异常 |
 
-#### 增强版 Postmortem 模板
+### 增强版 Postmortem 模板
 
 ```markdown
 # Postmortem: [YYYY-MM-DD] [服务名] [简要描述]
@@ -207,7 +232,7 @@ Why5：压测环境没有覆盖大文件加载场景
 | 4 | 更新 Runbook | @sre | 2026-01-25 | TODO |
 ```
 
-#### Blameless 文化
+### Blameless 文化
 
 > **核心理念**：不追责"谁写错了"，而是追问"**为什么系统允许这个错误进入生产**"。
 
@@ -220,9 +245,11 @@ Why5：压测环境没有覆盖大文件加载场景
 
 ---
 
-### 四、告警工程
+<a id="s05"></a>
 
-#### 告警金字塔
+## 05 · 告警工程
+
+### 告警金字塔
 
 ```mermaid
 graph TD
@@ -236,7 +263,7 @@ graph TD
 
 > 🔑 **原则**：**SLO 告警 > 症状告警 > 原因告警**。优先告警用户可感知的问题，而非底层指标。
 
-#### 告警分级与动作
+### 告警分级与动作
 
 | 告警级别 | 触发条件 | 通知方式 | 响应动作 |
 |---------|---------|---------|---------|
@@ -245,7 +272,7 @@ graph TD
 | 🟡 **Info** | CPU > 80% / Disk > 70% | Slack 频道 | 工作时间处理，创建工单 |
 | ⚪ **Low** | 非核心服务降级 | Dashboard 可见 | 下次 Sprint 规划 |
 
-#### Alertmanager 配置示例
+### Alertmanager 配置示例
 
 ```yaml
 # alertmanager.yml
@@ -313,7 +340,7 @@ receivers:
         channel: '#alerts-default'
 ```
 
-#### 告警治理指标
+### 告警治理指标
 
 | 指标 | 健康值 | 说明 |
 |------|--------|------|
@@ -323,7 +350,7 @@ receivers:
 | **MTTA**（Mean Time to Acknowledge） | < 5min | On-Call 确认告警的平均时间 |
 | **告警 Runbook 覆盖率** | 100% | 每条 Critical/Warning 告警必须有 Runbook |
 
-#### PromQL: SLO Burn Rate 告警规则
+### PromQL: SLO Burn Rate 告警规则
 
 ```yaml
 # prometheus-rules.yml
@@ -371,9 +398,11 @@ groups:
 
 ---
 
-### 五、On-Call 与事故指挥系统
+<a id="s06"></a>
 
-#### 值班制度设计
+## 06 · On-Call 与事故指挥系统
+
+### 值班制度设计
 
 | 模式 | 适用场景 | 优点 | 缺点 |
 |------|---------|------|------|
@@ -381,7 +410,7 @@ groups:
 | **Follow-the-Sun** | 跨时区全球团队 | 无人值夜班 | 交接成本高 |
 | **按服务轮值** | 大型微服务团队 | 每人只关注熟悉的服务 | 全局视野不足 |
 
-#### 升级策略
+### 升级策略
 
 ```text
 0min   → On-Call Primary 收到 PagerDuty 通知
@@ -391,7 +420,7 @@ groups:
 60min  → 未解决 → IC 必须同步 VP Engineering
 ```
 
-#### On-Call 交接 Checklist
+### On-Call 交接 Checklist
 
 **上任检查**：PagerDuty 调度生效 · VPN/手机通知开启 · 查看近 24h 告警趋势 · 了解进行中变更 · 阅读上一位交接笔记
 
@@ -399,7 +428,7 @@ groups:
 
 **On-Call 补偿**：每轮值班 = 1 天调休 · 夜间（22:00-08:00）响应额外半天 · PagerDuty analytics 追踪公平性
 
-#### 事故指挥系统（ICS）角色架构
+### 事故指挥系统（ICS）角色架构
 
 ```mermaid
 graph TD
@@ -419,7 +448,7 @@ graph TD
     style SME3 fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-#### 角色职责表
+### 角色职责表
 
 | 角色 | 职责 | 不应该做 |
 |------|------|---------|
@@ -430,7 +459,7 @@ graph TD
 
 > 🔑 小团队可以一人多职，但 **IC 职责必须明确指派**，避免多人混乱排查。
 
-#### ICS 沟通协议
+### ICS 沟通协议
 
 | 项目 | 标准 |
 |------|------|
@@ -442,9 +471,11 @@ graph TD
 
 ---
 
-### 六、事故自动化与 SLO/Error Budget
+<a id="s07"></a>
 
-#### 自动止血脚本示例
+## 07 · 事故自动化与 SLO/Error Budget
+
+### 自动止血脚本示例
 
 ```bash
 #!/usr/bin/env bash
@@ -470,7 +501,7 @@ echo "✅ Ready: ${READY}/${TARGET}"
 echo "⚠️  事后恢复: kubectl patch hpa ${DEPLOYMENT} -n ${NAMESPACE} --type merge -p '{\"spec\":{\"minReplicas\":${CURRENT_MIN}}}'"
 ```
 
-#### 自动化决策树
+### 自动化决策树
 
 | 场景 | 是否自动化 | 理由 |
 |------|----------|------|
@@ -481,7 +512,7 @@ echo "⚠️  事后恢复: kubectl patch hpa ${DEPLOYMENT} -n ${NAMESPACE} --ty
 | 跨区域流量切换 | ❌ **人工决策** | 影响面大，需 IC 确认 |
 | 删除 PVC / 有状态资源 | ❌ **人工决策** | 数据丢失风险不可逆 |
 
-#### Kubernetes 自愈机制
+### Kubernetes 自愈机制
 
 | 机制 | 作用 | 配置关键点 |
 |------|------|----------|
@@ -491,7 +522,7 @@ echo "⚠️  事后恢复: kubectl patch hpa ${DEPLOYMENT} -n ${NAMESPACE} --ty
 | **Pod Disruption Budget** | 保护自愿中断 | 至少保留 1 个 ready Pod |
 | **Resource Limits** | 防止单 Pod 耗尽节点资源 | 设置合理的 request/limit ratio |
 
-#### SLI / SLO / SLA 与 Error Budget
+### SLI / SLO / SLA 与 Error Budget
 
 | 概念 | 定义 | 示例 |
 |------|------|------|
@@ -501,7 +532,7 @@ echo "⚠️  事后恢复: kubectl patch hpa ${DEPLOYMENT} -n ${NAMESPACE} --ty
 
 > 🔑 **SLO 一定严于 SLA**——SLO 是内部警戒线，SLA 是对外底线。
 
-#### Error Budget 速算表
+### Error Budget 速算表
 
 | SLO | 月度 Error Budget | 季度 | 年度 |
 |-----|-------------------|------|------|
@@ -515,7 +546,7 @@ Error Budget = (1 - SLO) × 时间窗口
 例：99.9% SLO，月度 = (1 - 0.999) × 30天 × 24h × 60min = 43.2min
 ```
 
-#### Error Budget 消耗与冻结发布
+### Error Budget 消耗与冻结发布
 
 ```mermaid
 graph LR
@@ -540,9 +571,11 @@ graph LR
 
 ---
 
-### 七、事故数据分析与完整案例
+<a id="s08"></a>
 
-#### 核心指标定义
+## 08 · 事故数据分析与完整案例
+
+### 核心指标定义
 
 | 指标 | 全称 | 定义 | 计算 |
 |------|------|------|------|
@@ -563,7 +596,7 @@ MTTR = MTTD + MTTA + MTTMitigate
 3. 缩短 MTTMitigate → Runbook、自动止血、快速回滚
 ```
 
-#### 事故趋势分析 Dashboard 指标
+### 事故趋势分析 Dashboard 指标
 
 | Dashboard 面板 | 数据源 | 用途 |
 |---------------|--------|------|
@@ -574,7 +607,7 @@ MTTR = MTTD + MTTA + MTTMitigate
 | Error Budget 消耗 | Prometheus SLO | 发布节奏决策 |
 | 重复事故率 | Postmortem AI 分类 | Action Item 执行效果 |
 
-#### 完整 Postmortem 案例：数据库连接池耗尽
+### 完整 Postmortem 案例：数据库连接池耗尽
 
 以下是一个完整的 P0 事故 Postmortem 示例：
 
@@ -648,25 +681,31 @@ HPA 扩容后，连接池总需求超出数据库上限，导致新连接全部�
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```text
 Incident Response 与 RCA
-├── 故障分级 → P0-P3 定义 · 升级策略 · [[Kubernetes生产排障Runbook]]
+├── 故障分级 → P0-P3 定义 · 升级策略 · Kubernetes生产排障Runbook
 ├── 标准流程 → Detection · Triage · Mitigation · Resolution · Postmortem
 │   ├── Triage 六问法 → 影响面 · 变更相关 · 止血方向
 │   └── 止血手段 → 回滚 · 扩容 · 降级 · 限流 · DNS切流 · Feature Flag
-├── RCA → 5 Whys · 根因分类 · [[可观测性]]
+├── RCA → 5 Whys · 根因分类 · 可观测性
 ├── Postmortem → Blameless 文化 · 模板 · Action Items 跟踪
-├── 告警工程 → 告警金字塔 · Alertmanager · PagerDuty · [[Prometheus与监控体系]]
+├── 告警工程 → 告警金字塔 · Alertmanager · PagerDuty · Prometheus与监控体系
 │   ├── 告警分级 → Critical/Warning/Info/Low
 │   ├── 聚合与抑制 → group_by · inhibit_rules · silences
 │   └── 治理指标 → alert:incident ratio · MTTA · Runbook 覆盖率
 ├── On-Call → Primary+Secondary · Follow-the-Sun · 升级策略 · 交接 Checklist
-├── 事故指挥 → IC · Ops Lead · Comms Lead · Scribe · [[系统设计]]
-├── 事故自动化 → 自动扩容 · 自动回滚 · K8s 自愈 · [[Kubernetes生产排障Runbook]]
+├── 事故指挥 → IC · Ops Lead · Comms Lead · Scribe · 系统设计
+├── 事故自动化 → 自动扩容 · 自动回滚 · K8s 自愈 · Kubernetes生产排障Runbook
 ├── SLO/SLA → SLI/SLO/SLA 区别 · Error Budget · Burn Rate Alert
 │   └── Error Budget 政策 → 冻结发布 · Reliability Sprint
 ├── 事故数据 → MTTD/MTTA/MTTR/MTTF/MTBF · 趋势分析
-└── 混沌工程 → 故障注入 · Game Day · [[混沌工程与故障注入]]
+└── 混沌工程 → 故障注入 · Game Day · 混沌工程与故障注入
 ```
+
+---
+
+[← 上一篇 · 告警规则与应急响应](告警工程与应急响应.md) · [本单元目录](../../CATALOG.md#unit-11) · [下一篇 · 混沌工程与故障注入 →](混沌工程与故障注入.md)

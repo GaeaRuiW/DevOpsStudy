@@ -1,10 +1,31 @@
-## DevOps 脚本自动化实战 —— Bash/Python 练习 / 并发控制 / 信号处理 / 测试
+# Bash 与 Python 运维脚本
 
-> **关联主题**：[[Ansible自动化运维]] · [[Linux网络与系统排障]] · [[Kubernetes生产排障Runbook]] · [[IncidentResponse与RCA]] · [[CICD]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [12 云基础设施与自动化](../../CATALOG.md#unit-12) · 第 01 课
+
+> **学习目标**　脚本批量操作失败时，如何控制并发、退出和重试？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · Bash 脚本基本模板](#s02)
+- [03 · 练习 — 日志分析](#s03)
+- [04 · 练习 — K8s 运维](#s04)
+- [05 · 练习 — 监控告警与 API](#s05)
+- [06 · 并发控制](#s06)
+- [07 · 信号处理与优雅退出](#s07)
+- [08 · Python 最佳实践与脚本测试](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Ansible自动化运维](Ansible自动化运维.md) · [Linux网络与系统排障](../操作系统/Linux网络与系统排障.md) · [Kubernetes生产排障Runbook](../kubernetes/Kubernetes生产排障Runbook.md) · [IncidentResponse与RCA](../可观测性/IncidentResponse与RCA.md) · [CICD](../CICD/DAG流水线与质量门禁.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 flowchart TD
@@ -65,7 +86,9 @@ flowchart TD
 
 ---
 
-### 一、Bash 脚本基本模板
+<a id="s02"></a>
+
+## 02 · Bash 脚本基本模板
 
 ```bash
 #!/usr/bin/env bash
@@ -120,9 +143,11 @@ main "$@"
 
 ---
 
-### 二、练习 — 日志分析
+<a id="s03"></a>
 
-#### 题目 1：Nginx Top 10 慢请求
+## 03 · 练习 — 日志分析
+
+### 题目 1：Nginx Top 10 慢请求
 
 日志格式（最后一列 request_time）：`10.0.0.1 ... "GET /api/v1/users HTTP/1.1" 200 123 "-" "curl" 0.532`
 
@@ -148,7 +173,7 @@ for rt, path in sorted(rows, reverse=True)[:10]:
     print(f"{rt:.3f}\t{path}")
 ```
 
-#### 题目 2：统计 5xx 最多的 endpoint
+### 题目 2：统计 5xx 最多的 endpoint
 
 ```bash
 awk '$9 ~ /^5/ {count[$7]++} END {for (p in count) print count[p], p}' access.log \
@@ -157,7 +182,7 @@ awk '$9 ~ /^5/ {count[$7]++} END {for (p in count) print count[p], p}' access.lo
 
 > "真实生产要先确认 log_format。JSON log 用 jq 不硬 awk 列号。GB 级日志用 `zcat | awk` 流式处理。"
 
-#### 题目 3：解析 Jenkins log 找失败 stage
+### 题目 3：解析 Jenkins log 找失败 stage
 
 ```python
 #!/usr/bin/env python3
@@ -178,9 +203,11 @@ with open(sys.argv[1], errors="ignore") as f:
 
 ---
 
-### 三、练习 — K8s 运维
+<a id="s04"></a>
 
-#### 题目 4：找异常 Pod
+## 04 · 练习 — K8s 运维
+
+### 题目 4：找异常 Pod
 
 ```python
 #!/usr/bin/env python3
@@ -209,7 +236,7 @@ kubectl get pods -A -o json | jq -r '.items[] |
 
 ✅ CrashLoopBackOff 在 containerStatuses 不在 phase ✅ 支持 `-A` ✅ 输出 restartCount
 
-#### 题目 5：滚动重启 Deployment 并等待 Ready
+### 题目 5：滚动重启 Deployment 并等待 Ready
 
 ```bash
 #!/usr/bin/env bash
@@ -226,7 +253,7 @@ else
 fi
 ```
 
-#### 题目 6：自动清理 Completed/Evicted Pod
+### 题目 6：自动清理 Completed/Evicted Pod
 
 ```bash
 #!/usr/bin/env bash
@@ -250,9 +277,11 @@ done
 
 ---
 
-### 四、练习 — 监控告警与 API
+<a id="s05"></a>
 
-#### 题目 7：检查证书过期时间（批量版）
+## 05 · 练习 — 监控告警与 API
+
+### 题目 7：检查证书过期时间（批量版）
 
 ```bash
 #!/usr/bin/env bash
@@ -276,7 +305,7 @@ exit "$EXIT_CODE"
 
 关键：`-servername` SNI、批量读文件、exit code 接入告警、兼容 Linux/macOS date。
 
-#### 题目 8：磁盘使用率告警（含 inode）
+### 题目 8：磁盘使用率告警（含 inode）
 
 ```bash
 #!/usr/bin/env bash
@@ -292,7 +321,7 @@ check "-iP" "INODE" || EXIT=1
 exit "$EXIT"
 ```
 
-#### 题目 9：健康检查失败自动重启（含冷却）
+### 题目 9：健康检查失败自动重启（含冷却）
 
 ```bash
 #!/usr/bin/env bash
@@ -313,7 +342,7 @@ date +%s > "$LOCK"
 
 > ⚠️ "自动重启需要 **冷却时间**、**限流** 和 **审计日志**，否则掩盖根因或造成重启风暴。"
 
-#### 题目 10：GitHub API 批量操作
+### 题目 10：GitHub API 批量操作
 
 ```python
 #!/usr/bin/env python3
@@ -339,7 +368,7 @@ while url:
 
 ✅ token 环境变量 ✅ timeout ✅ retry + backoff ✅ rate limit ✅ 分页
 
-#### 题目 11：日志轮转与压缩
+### 题目 11：日志轮转与压缩
 
 ```bash
 #!/usr/bin/env bash
@@ -353,7 +382,9 @@ find "$LOG_DIR" -mindepth 1 -type d -empty -delete 2>/dev/null || true
 
 ---
 
-### 五、并发控制
+<a id="s06"></a>
+
+## 06 · 并发控制
 
 | 工具 | 语言 | 特点 | 适合场景 |
 |------|------|------|---------|
@@ -363,7 +394,7 @@ find "$LOG_DIR" -mindepth 1 -type d -empty -delete 2>/dev/null || true
 | `asyncio` | Python | 异步 I/O、协程 | 大量 HTTP / 网络请求 |
 | `multiprocessing` | Python | 多进程 | CPU 密集型计算 |
 
-#### xargs -P 并发
+### xargs -P 并发
 
 ```bash
 # 并发检查多台主机证书（最多 10 并发）
@@ -378,7 +409,7 @@ export -f check_cert
 cat hosts.txt | xargs -P 10 -I {} bash -c 'check_cert "$@"' _ {}
 ```
 
-#### flock 锁防止 cron 重复执行
+### flock 锁防止 cron 重复执行
 
 ```bash
 exec 200>/var/lock/my-job.lock
@@ -388,14 +419,14 @@ flock -n 200 || { echo "Already running"; exit 0; }
 
 🔑 flock 基于文件描述符，进程崩溃时 fd 自动关闭，**不会死锁**。
 
-#### GNU parallel
+### GNU parallel
 
 ```bash
 parallel -j 10 --retries 2 --progress 'ssh {} "uptime && df -h /"' :::: hosts.txt
 cat urls.txt | parallel -j 20 --timeout 5 'curl -so /dev/null -w "%{http_code} %{url}\n" {}'
 ```
 
-#### Python asyncio 并发 HTTP 检查
+### Python asyncio 并发 HTTP 检查
 
 ```python
 #!/usr/bin/env python3
@@ -424,7 +455,9 @@ if __name__ == "__main__":
 
 ---
 
-### 六、信号处理与优雅退出
+<a id="s07"></a>
+
+## 07 · 信号处理与优雅退出
 
 | 信号 | 编号 | 默认行为 | 常见触发 | 可 trap |
 |------|------|---------|---------|--------|
@@ -448,7 +481,7 @@ flowchart LR
     style G fill:#9b59b6,stroke:#8e44ad,color:#fff
 ```
 
-#### trap + cleanup 完整模式
+### trap + cleanup 完整模式
 
 ```bash
 #!/usr/bin/env bash
@@ -470,7 +503,7 @@ echo "Running (PID=$$) in $TMPDIR"
 sleep 300   # 模拟长时间任务
 ```
 
-#### 容器信号转发 — exec 替代 fork
+### 容器信号转发 — exec 替代 fork
 
 ```dockerfile
 # ❌ shell form：shell 作为 PID 1，不转发 SIGTERM
@@ -489,9 +522,11 @@ exec /usr/bin/my-app --config "$APP_CONFIG"   # ✅ 替换当前进程
 
 ---
 
-### 七、Python 最佳实践与脚本测试
+<a id="s08"></a>
 
-#### argparse + logging + requests 模板
+## 08 · Python 最佳实践与脚本测试
+
+### argparse + logging + requests 模板
 
 ```python
 #!/usr/bin/env python3
@@ -538,7 +573,7 @@ if __name__ == "__main__":
     main()
 ```
 
-#### subprocess 安全调用
+### subprocess 安全调用
 
 ```python
 import subprocess, shlex
@@ -551,7 +586,7 @@ subprocess.run(f"kubectl get pods -n {ns}", shell=True)
 subprocess.run(f"kubectl get pods -n {shlex.quote(ns)} | grep Error", shell=True, text=True)
 ```
 
-#### bats-core（Bash 测试）
+### bats-core（Bash 测试）
 
 ```bash
 #!/usr/bin/env bats
@@ -570,7 +605,7 @@ subprocess.run(f"kubectl get pods -n {shlex.quote(ns)} | grep Error", shell=True
 }
 ```
 
-#### pytest + mock subprocess
+### pytest + mock subprocess
 
 ```python
 import json, subprocess
@@ -598,7 +633,7 @@ def test_kubectl_timeout(mock_kubectl):
     with pytest.raises(subprocess.TimeoutExpired): find_abnormal_pods()
 ```
 
-#### ShellCheck + CI 集成
+### ShellCheck + CI 集成
 
 ```bash
 find scripts/ -name '*.sh' -print0 | xargs -0 shellcheck -x --severity=warning
@@ -612,7 +647,7 @@ find scripts/ -name '*.sh' -print0 | xargs -0 shellcheck -x --severity=warning
 
 CI 集成：GitHub Actions 中依次跑 ShellCheck → bats → pytest，PR merge 前必须全绿。
 
-#### 通用注意事项与常见陷阱
+### 通用注意事项与常见陷阱
 
 | 点 | ❌ 陷阱 | ✅ 最佳实践 |
 |----|---------|------------|
@@ -636,11 +671,13 @@ tmpfile=$(mktemp); generate_config > "$tmpfile"; mv "$tmpfile" /etc/app/config.y
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```text
 DevOps 脚本自动化
-├── Bash 基础 [[Linux网络与系统排障]]
+├── Bash 基础 Linux网络与系统排障
 │   ├── set -euo pipefail / IFS / readonly
 │   ├── awk / sed / grep / jq 文本处理
 │   └── trap / cleanup / PID 管理
@@ -648,7 +685,7 @@ DevOps 脚本自动化
 │   ├── Nginx Top-N（awk + sort）/ 5xx 统计
 │   ├── Jenkins 失败 stage（正则 + 上下文）
 │   └── 日志轮转与压缩（find + gzip）
-├── K8s 运维 [[Kubernetes生产排障Runbook]]
+├── K8s 运维 Kubernetes生产排障Runbook
 │   ├── 异常 Pod 扫描（kubectl + jq / Python）
 │   ├── 滚动重启 + 等待 Ready
 │   └── 清理 Completed / Evicted Pod
@@ -656,7 +693,7 @@ DevOps 脚本自动化
 │   ├── 证书过期检查（openssl + SNI）
 │   ├── 磁盘 + inode（df -P / df -i）
 │   └── 健康检查自动重启（curl + cooldown）
-├── API 自动化 [[CICD]]
+├── API 自动化 CICD
 │   └── GitHub API（retry + rate limit + 分页）
 ├── 并发控制
 │   ├── xargs -P / GNU parallel / wait + &
@@ -664,16 +701,20 @@ DevOps 脚本自动化
 │   └── flock 锁防重复
 ├── 信号处理
 │   ├── trap SIGTERM/SIGINT/EXIT + cleanup
-│   └── 容器 exec / tini 信号转发 [[Kubernetes生产排障Runbook]]
+│   └── 容器 exec / tini 信号转发 Kubernetes生产排障Runbook
 ├── Python 最佳实践
 │   ├── argparse + logging（替代 print）
 │   ├── requests + retry / subprocess 安全调用
 │   └── 配置管理（yaml / env 优先级）
-├── 脚本测试 [[CICD]]
+├── 脚本测试 CICD
 │   ├── bats-core / pytest + mock / ShellCheck
 │   └── CI 集成（GitHub Actions）
-└── 方法论 [[IncidentResponse与RCA]] [[Ansible自动化运维]]
+└── 方法论 IncidentResponse与RCA Ansible自动化运维
     ├── Bash vs Python 选型（100 行阈值）
     ├── 幂等性（grep-before-append / apply / ignore-not-found）
     └── dry-run / exit code / timeout / retry / 断点续跑
 ```
+
+---
+
+[← 上一篇 · 混沌工程与故障注入](../可观测性/混沌工程与故障注入.md) · [本单元目录](../../CATALOG.md#unit-12) · [下一篇 · AWS 网络、身份管理与 EKS →](AWS核心服务与EKS基础.md)

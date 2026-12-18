@@ -1,12 +1,34 @@
-## Redis 数据结构底层实现
+# Redis 数据结构与底层编码
 
-> **关联主题**：[[Day07-持久化与高可用]] · [[Day08-实战与性能优化]] · [[IO模型]] · [[分布式锁]] · [[缓存三大灾难]] · [[内存管理与淘汰策略]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 06 课
+
+> **学习目标**　不同数据量下，同一种 Redis 类型为何采用不同编码？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景：五大数据类型 → 底层编码映射](#s01)
+- [02 · SDS（Simple Dynamic String）](#s02)
+- [03 · ziplist / listpack](#s03)
+- [04 · quicklist](#s04)
+- [05 · dict（哈希表）](#s05)
+- [06 · intset](#s06)
+- [07 · skiplist（跳表）](#s07)
+- [08 · 编码转换规则](#s08)
+- [09 · Redis 线程模型](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　[Redis 持久化与高可用](Day07-持久化与高可用.md) · [Redis 性能调优与故障排查](Day08-实战与性能优化.md) · [IO模型](../../DevOps/操作系统/IO模型.md) · [分布式锁](../分布式系统/分布式锁.md) · [缓存三大灾难](../分布式系统/缓存三大灾难.md) · [内存管理与淘汰策略](Day08-实战与性能优化.md)
 
 ---
 
-### 零、全景：五大数据类型 → 底层编码映射
+<a id="s01"></a>
 
-#### 1. 类型-编码映射总览
+## 01 · 全景：五大数据类型 → 底层编码映射
+
+### 类型-编码映射总览
 
 | 数据类型 | 底层编码 | 适用场景 |
 |---------|---------|---------|
@@ -16,7 +38,7 @@
 | **Set** | `intset` / `hashtable` | 全整数且数量少 / 含非整数或数量大 |
 | **Sorted Set** | `ziplist` / `listpack`（7.0+）/ `skiplist + hashtable` | 元素少且值小 / 元素多或值大 |
 
-#### 2. redisObject 结构
+### redisObject 结构
 
 ```c
 typedef struct redisObject {
@@ -51,9 +73,11 @@ graph LR
 
 ---
 
-### 一、SDS（Simple Dynamic String）
+<a id="s02"></a>
 
-#### 1. 为什么不用 C 的 char*
+## 02 · SDS（Simple Dynamic String）
+
+### 为什么不用 C 的 char*
 
 | 对比维度 | **C 字符串（char\*）** | **SDS** |
 |---------|----------------------|---------|
@@ -63,7 +87,7 @@ graph LR
 | 内存分配 | ❌ 每次修改都要 `realloc` | ✅ 空间预分配 + 惰性释放 |
 | 兼容 C 函数 | ✅ 天然兼容 | ✅ `buf` 末尾保留 `\0`，兼容部分 C 函数 |
 
-#### 2. SDS 结构体定义
+### SDS 结构体定义
 
 ```c
 struct __attribute__ ((__packed__)) sdshdr8 {  // packed 取消内存对齐，节省空间
@@ -75,7 +99,7 @@ struct __attribute__ ((__packed__)) sdshdr8 {  // packed 取消内存对齐，�
 // sdshdr16/32/64: len 和 alloc 分别用 2/4/8 字节，适配不同长度字符串
 ```
 
-#### 3. 空间预分配规则
+### 空间预分配规则
 
 ```python
 def sds_alloc_strategy(new_len):
@@ -85,7 +109,7 @@ def sds_alloc_strategy(new_len):
 # 惰性释放：缩短时只更新 len，不立即 realloc
 ```
 
-#### 4. 三种 String 编码
+### 三种 String 编码
 
 ```mermaid
 graph TD
@@ -115,9 +139,11 @@ graph TD
 
 ---
 
-### 二、ziplist / listpack
+<a id="s03"></a>
 
-#### 1. ziplist 内存布局
+## 03 · ziplist / listpack
+
+### ziplist 内存布局
 
 ```
 ┌──────────┬──────────┬───────┬─────────┬─────────┬───┬─────────┬───────┐
@@ -131,7 +157,7 @@ graph TD
 - **zlbytes**：整个 ziplist 占用字节数；**zltail**：尾部偏移（支持反向遍历）
 - **zllen**：entry 数量（≤ 65534 精确，否则需遍历）；**zlend**：`0xFF` 标记结束
 
-#### 2. 连锁更新（Cascade Update）
+### 连锁更新（Cascade Update）
 
 `prevlen` 用 1B 存 < 254 的长度，否则 5B。某 entry 扩容越过 254 阈值 → 后续 entry 的 `prevlen` 被迫 1B→5B → 可能继续触发后续 entry 扩容：
 
@@ -147,7 +173,7 @@ graph LR
 
 > ⚠️ 最坏 O(N²)，但实际概率极低（需连续多个 entry 长度恰在 250~253B）。
 
-#### 3. listpack（Redis 7.0 替代方案）
+### listpack（Redis 7.0 替代方案）
 
 ```
 每个 entry: ┌──encoding(变长)──┬──data(变长)──┬──element-total-len(变长)──┐
@@ -157,7 +183,7 @@ graph LR
 - 反向遍历通过当前 entry 末尾的总长度向前跳转
 - **每个 entry 独立，修改不影响其他 entry**，彻底杜绝连锁更新
 
-#### 4. 为什么小数据用 ziplist / listpack
+### 为什么小数据用 ziplist / listpack
 
 | 特性 | **ziplist / listpack** | **链表 / 哈希表** |
 |-----|----------------------|-----------------|
@@ -170,9 +196,11 @@ graph LR
 
 ---
 
-### 三、quicklist
+<a id="s04"></a>
 
-#### 1. 设计思路
+## 04 · quicklist
+
+### 设计思路
 
 Redis 3.2+ List 底层实现 = **双向链表 + ziplist 节点**，兼顾灵活性与内存紧凑性。
 
@@ -192,7 +220,7 @@ graph LR
     style N4 fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. 核心配置与结构
+### 核心配置与结构
 
 ```bash
 list-max-ziplist-size -2   # -1:4KB -2:8KB(默认) -3:16KB -4:32KB -5:64KB; 正数:entry上限
@@ -214,9 +242,11 @@ typedef struct quicklistNode {
 
 ---
 
-### 四、dict（哈希表）
+<a id="s05"></a>
 
-#### 1. 整体结构
+## 05 · dict（哈希表）
+
+### 整体结构
 
 ```c
 typedef struct dict {
@@ -234,7 +264,7 @@ typedef struct dictEntry {
 } dictEntry;
 ```
 
-#### 2. 哈希冲突：链地址法
+### 哈希冲突：链地址法
 
 ```mermaid
 graph TD
@@ -254,7 +284,7 @@ graph TD
     style E5 fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 3. 渐进式 rehash
+### 渐进式 rehash
 
 ```python
 def rehash_step(d):
@@ -279,7 +309,7 @@ def rehash_step(d):
 | **写 SET** | ✅ 只写 `ht[1]`（保证 ht[0] 只减不增） |
 | **删 DEL** | 两个表都查，找到就删 |
 
-#### 4. 扩容与缩容
+### 扩容与缩容
 
 ```python
 load_factor = ht[0].used / ht[0].size
@@ -292,9 +322,11 @@ load_factor = ht[0].used / ht[0].size
 
 ---
 
-### 五、intset
+<a id="s06"></a>
 
-#### 1. 结构与编码升级
+## 06 · intset
+
+### 结构与编码升级
 
 ```c
 typedef struct intset {
@@ -326,9 +358,11 @@ graph LR
 
 ---
 
-### 六、skiplist（跳表）
+<a id="s07"></a>
 
-#### 1. 为什么 Sorted Set 用跳表而不用红黑树
+## 07 · skiplist（跳表）
+
+### 为什么 Sorted Set 用跳表而不用红黑树
 
 | 对比维度 | **跳表** | **红黑树** |
 |---------|---------|----------|
@@ -338,7 +372,7 @@ graph LR
 | 并发扩展 | ✅ 局部锁 / CAS 无锁优化容易 | ❌ 旋转涉及多节点 |
 | 查找效率 | ✅ O(logN) 平均 | ✅ O(logN) 最坏 |
 
-#### 2. 跳表结构
+### 跳表结构
 
 ```mermaid
 graph TB
@@ -359,7 +393,7 @@ graph TB
     style N41 fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 3. 核心实现
+### 核心实现
 
 ```c
 typedef struct zskiplistNode {
@@ -373,7 +407,7 @@ typedef struct zskiplistNode {
 } zskiplistNode;
 ```
 
-#### 4. 随机层高与排序规则
+### 随机层高与排序规则
 
 ```c
 #define ZSKIPLIST_MAXLEVEL 32
@@ -390,9 +424,11 @@ int zslRandomLevel(void) {
 
 ---
 
-### 七、编码转换规则
+<a id="s08"></a>
 
-#### 1. 完整阈值表
+## 08 · 编码转换规则
+
+### 完整阈值表
 
 | 类型 | **紧凑编码** | **转换条件（任一触发）** | **标准编码** | **配置参数** |
 |-----|------------|----------------------|------------|------------|
@@ -404,7 +440,7 @@ int zslRandomLevel(void) {
 
 > ⚠️ Redis 7.0+ 配置名改为 `*-max-listpack-*` 形式。
 
-#### 2. 验证与生产建议
+### 验证与生产建议
 
 ```bash
 # 查看编码
@@ -425,9 +461,11 @@ SET user:1001:bio "超长内容..."
 
 ---
 
-### 八、Redis 线程模型
+<a id="s09"></a>
 
-#### 1. "单线程"的准确含义
+## 09 · Redis 线程模型
+
+### "单线程"的准确含义
 
 | 线程 | **职责** |
 |-----|---------|
@@ -435,7 +473,7 @@ SET user:1001:bio "超长内容..."
 | **BIO 线程** | 关闭 fd、AOF fsync、lazyfree 惰性删除 |
 | **IO 线程（6.0+）** | 网络读写（多线程 IO） |
 
-#### 2. Redis 6.0 多线程 IO
+### Redis 6.0 多线程 IO
 
 ```mermaid
 graph TB
@@ -453,7 +491,7 @@ graph TB
 
 多线程只负责网络 Socket 读写，命令执行仍单线程 → 无需加锁。
 
-#### 3. 单线程高性能四大原因
+### 单线程高性能四大原因
 
 | 原因 | **说明** |
 |-----|---------|
@@ -462,7 +500,7 @@ graph TB
 | **高效数据结构** | 哈希 O(1)、跳表 O(logN)、紧凑编码减少 cache miss |
 | **无锁无切换** | 无锁竞争、无上下文切换、无死锁 |
 
-#### 4. io-threads 配置
+### io-threads 配置
 
 ```bash
 io-threads-do-reads yes   # 开启多线程读（默认关闭）
@@ -472,22 +510,23 @@ io-threads 4              # IO 线程数（建议 CPU核-1，不超过 8）
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 主题 | 关键内容 | 关联笔记 |
 |-----|---------|---------|
-| SDS 与编码 | int / embstr / raw 转换规则 | [[Day08-实战与性能优化]] |
-| ziplist → listpack | 连锁更新与 7.0 解决方案 | [[版本演进与新特性]] |
-| quicklist | 双向链表 + ziplist + LZF 压缩 | [[内存管理与淘汰策略]] |
-| dict 与 rehash | 渐进式 rehash、BGSAVE 影响 | [[Day07-持久化与高可用]] |
-| intset | 编码升级（不可降级） | [[Day08-实战与性能优化]] |
-| skiplist | 跳表 vs 红黑树、ZRANK 跨度 | [[分布式锁]] |
-| 编码转换 | 阈值参数与 OBJECT ENCODING | [[Day08-实战与性能优化]] |
-| 线程模型 | 单线程执行 + 6.0 多线程 IO | [[IO模型]] |
-| 缓存性能 | 紧凑编码 vs 标准编码权衡 | [[缓存三大灾难]] |
-| 内存优化 | redisObject 共享与编码选择 | [[内存管理与淘汰策略]] |
+| SDS 与编码 | int / embstr / raw 转换规则 | [Redis 性能调优与故障排查](Day08-实战与性能优化.md) |
+| ziplist → listpack | 连锁更新与 7.0 解决方案 | [版本演进与新特性](../Python后端/Day01-Python语言内核.md) |
+| quicklist | 双向链表 + ziplist + LZF 压缩 | [内存管理与淘汰策略](Day08-实战与性能优化.md) |
+| dict 与 rehash | 渐进式 rehash、BGSAVE 影响 | [Redis 持久化与高可用](Day07-持久化与高可用.md) |
+| intset | 编码升级（不可降级） | [Redis 性能调优与故障排查](Day08-实战与性能优化.md) |
+| skiplist | 跳表 vs 红黑树、ZRANK 跨度 | [分布式锁](../分布式系统/分布式锁.md) |
+| 编码转换 | 阈值参数与 OBJECT ENCODING | [Redis 性能调优与故障排查](Day08-实战与性能优化.md) |
+| 线程模型 | 单线程执行 + 6.0 多线程 IO | [IO模型](../../DevOps/操作系统/IO模型.md) |
+| 缓存性能 | 紧凑编码 vs 标准编码权衡 | [缓存三大灾难](../分布式系统/缓存三大灾难.md) |
+| 内存优化 | redisObject 共享与编码选择 | [内存管理与淘汰策略](Day08-实战与性能优化.md) |
 
 ---
 
-> 📅 **Day 6 / 12** — 数据库与中间件系列
-> ⬅️ 上一篇：[[Day07-持久化与高可用]]　|　➡️ 下一篇：[[Day08-实战与性能优化]]
+[← 上一篇 · MySQL 慢查询与执行计划](Day05-慢查询优化.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · Redis 持久化与高可用 →](Day07-持久化与高可用.md)

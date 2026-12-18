@@ -1,9 +1,32 @@
-## API 设计与认证鉴权 —— RESTful / JWT / OAuth2 / WebSocket
-> **关联主题**：[[Day05-Web框架深度]] · [[Day06-数据库与ORM]] · [[Day04-并发编程]] · [[网络协议基础]] · [[微服务架构]] · [[安全与加密]]
+# REST API、认证与授权
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 07 课
+
+> **学习目标**　登录成功后，服务如何判断用户能否访问指定资源？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · RESTful API 设计](#s02)
+- [03 · JWT 认证](#s03)
+- [04 · OAuth2](#s04)
+- [05 · Session vs Token 对比](#s05)
+- [06 · CORS 跨域](#s06)
+- [07 · API 安全](#s07)
+- [08 · WebSocket](#s08)
+- [09 · GraphQL 简介](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　[FastAPI、Django 与 Flask](Day05-Web框架深度.md) · [Python ORM 与数据库访问](Day06-ORM与数据库交互.md) · [Python 线程、进程与 asyncio](Day04-并发编程.md) · [网络协议基础](../../DevOps/网络/tcp.md) · [微服务架构](../Go后端/Day22-微服务通信与服务发现.md) · 安全与加密
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -66,12 +89,13 @@ graph TB
     style RATE fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-
 ---
 
-### 一、RESTful API 设计
+<a id="s02"></a>
 
-#### 1. REST 成熟度模型（Richardson Maturity Model）
+## 02 · RESTful API 设计
+
+### REST 成熟度模型（Richardson Maturity Model）
 
 | Level | 名称 | 特征 | 示例 |
 |-------|------|------|------|
@@ -80,8 +104,7 @@ graph TB
 | **Level 2** | HTTP Verbs | 正确使用 HTTP 方法 + 状态码 | `GET /users/1`, `POST /users`, `DELETE /users/1` |
 | **Level 3** | HATEOAS | 响应中包含超媒体链接 | 返回 `_links: {self, next, orders}` |
 
-
-#### 2. 资源命名规范
+### 资源命名规范
 
 ```
 ✅ 正确示例：
@@ -100,7 +123,7 @@ GET    /getUserOrders?userId=1     # RPC 风格
 
 核心原则：**名词复数、层级嵌套不超过 2 层、避免动词**。
 
-#### 3. HTTP 方法语义
+### HTTP 方法语义
 
 | 方法 | 语义 | 幂等性 | 安全性 | 请求体 |
 |------|------|:------:|:------:|:------:|
@@ -112,7 +135,7 @@ GET    /getUserOrders?userId=1     # RPC 风格
 
 > *PATCH 是否幂等取决于实现：`{"name": "new"}` 是幂等的，`{"score": "+1"}` 不是。
 
-#### 4. 状态码使用规范
+### 状态码使用规范
 
 ```
 2xx 成功：
@@ -135,7 +158,7 @@ GET    /getUserOrders?userId=1     # RPC 风格
   503 Service Unavailable   → 服务不可用（维护/过载）
 ```
 
-#### 5. 分页设计
+### 分页设计
 
 | 方案 | 实现 | 优势 | 劣势 |
 |------|------|------|------|
@@ -151,7 +174,7 @@ ORDER BY id ASC
 LIMIT :limit + 1;  -- 多取一条判断是否有下一页
 ```
 
-#### 6. 过滤、排序、搜索
+### 过滤、排序、搜索
 
 ```
 GET /users?status=active&role=admin     # 过滤
@@ -160,7 +183,7 @@ GET /users?search=john                  # 搜索
 GET /users?fields=id,name,email         # 字段选择（稀疏字段集）
 ```
 
-#### 7. 统一错误响应格式
+### 统一错误响应格式
 
 ```json
 {
@@ -181,7 +204,7 @@ GET /users?fields=id,name,email         # 字段选择（稀疏字段集）
 }
 ```
 
-#### 8. API 版本管理
+### API 版本管理
 
 | 方案 | 示例 | 优势 | 劣势 |
 |------|------|------|------|
@@ -191,7 +214,7 @@ GET /users?fields=id,name,email         # 字段选择（稀疏字段集）
 
 > **生产建议**：URL 路径方案最常用，简单且客户端友好。大版本用 URL（v1→v2），小版本用 Header。
 
-#### 9. HATEOAS
+### HATEOAS
 
 ```json
 {
@@ -207,7 +230,7 @@ GET /users?fields=id,name,email         # 字段选择（稀疏字段集）
 
 > 客户端不需要硬编码 URL，通过返回的链接发现可用操作。实际项目中使用较少，了解即可。
 
-#### 10. FastAPI RESTful CRUD 完整示例
+### FastAPI RESTful CRUD 完整示例
 
 ```python
 from fastapi import FastAPI, HTTPException, Query, Depends
@@ -307,9 +330,11 @@ async def delete_user(user_id: int):
 
 ---
 
-### 二、JWT 认证
+<a id="s03"></a>
 
-#### 1. JWT 结构
+## 03 · JWT 认证
+
+### JWT 结构
 
 JWT 由三段 Base64URL 编码的字符串以 `.` 连接：
 
@@ -331,7 +356,7 @@ HMACSHA256(base64url(header) + "." + base64url(payload), secret_key)
 
 > **关键理解**：Payload 是 Base64URL 编码（不是加密），**任何人都能解码读取**。所以绝不能在 Payload 中存密码、手机号等敏感信息。
 
-#### 2. JWT 认证流程
+### JWT 认证流程
 
 ```mermaid
 sequenceDiagram
@@ -361,7 +386,7 @@ sequenceDiagram
     style DB fill:#27ae60,stroke:#1e8449,color:#fff
 ```
 
-#### 3. 签名算法对比
+### 签名算法对比
 
 | 算法 | 类型 | 密钥 | 验证方 | 适用场景 |
 |------|------|------|--------|----------|
@@ -370,7 +395,7 @@ sequenceDiagram
 
 > 微服务架构中推荐 **RS256**：Auth Service 用私钥签发，各业务服务只需公钥即可验证，私钥不会扩散。
 
-#### 4. Payload 标准字段（Registered Claims）
+### Payload 标准字段（Registered Claims）
 
 | 字段 | 全称 | 说明 |
 |------|------|------|
@@ -382,7 +407,7 @@ sequenceDiagram
 | `aud` | Audience | 受众，限定哪些服务可以使用 |
 | `nbf` | Not Before | 生效时间 |
 
-#### 5. 双 Token 机制
+### 双 Token 机制
 
 ```mermaid
 sequenceDiagram
@@ -409,7 +434,7 @@ sequenceDiagram
 
 > **为什么不直接用长过期的 access_token？** 因为 access_token 每次请求都传输，暴露面大；而 refresh_token 只在刷新时传输一次，暴露面小。即使 access_token 泄露，攻击窗口也仅有 15-30 分钟。
 
-#### 6. Token 吊销（黑名单机制）
+### Token 吊销（黑名单机制）
 
 JWT 是无状态的，服务端无法直接"作废"一个已签发的 Token。解决方案：
 
@@ -430,7 +455,7 @@ def is_token_revoked(jti: str) -> bool:
 
 > TTL = Token 剩余有效期，过期后自动清除，不会让 Redis 无限膨胀。
 
-#### 7. 安全注意事项
+### 安全注意事项
 
 | 陷阱 | 说明 | 解决方案 |
 |------|------|----------|
@@ -440,7 +465,7 @@ def is_token_revoked(jti: str) -> bool:
 | Secret 太短 | 暴力破解 | ≥ 256 位随机密钥，生产用 RS256 |
 | 未使用 HTTPS | 中间人截获 Token | 全链路 HTTPS |
 
-#### 8. FastAPI + python-jose 完整实现
+### FastAPI + python-jose 完整实现
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -550,9 +575,11 @@ async def read_me(current_user: UserInDB = Depends(get_current_user)):
 
 ---
 
-### 三、OAuth2
+<a id="s04"></a>
 
-#### 1. OAuth2 四个角色
+## 04 · OAuth2
+
+### OAuth2 四个角色
 
 | 角色 | 英文 | 说明 | 示例 |
 |------|------|------|------|
@@ -561,7 +588,7 @@ async def read_me(current_user: UserInDB = Depends(get_current_user)):
 | **授权服务器** | Authorization Server | 签发 Token | 微信开放平台 |
 | **资源服务器** | Resource Server | 存放受保护资源 | 微信用户信息 API |
 
-#### 2. 四种授权模式
+### 四种授权模式
 
 | 模式 | 适用场景 | 安全性 | 是否需要后端 |
 |------|----------|:------:|:----------:|
@@ -570,7 +597,7 @@ async def read_me(current_user: UserInDB = Depends(get_current_user)):
 | **Client Credentials** | 服务间通信（M2M） | ⭐⭐⭐⭐ | ✅ |
 | **Password**（已废弃） | 仅自有系统 | ⭐⭐ | ✅ |
 
-#### 3. Authorization Code 流程
+### Authorization Code 流程
 
 ```mermaid
 sequenceDiagram
@@ -615,7 +642,7 @@ code_challenge = base64.urlsafe_b64encode(
 # Token 请求：发送 code_verifier（授权服务器验证 SHA256(verifier) == challenge）
 ```
 
-#### 4. OpenID Connect (OIDC)
+### OpenID Connect (OIDC)
 
 OIDC 是 OAuth2 的**身份层扩展**：
 
@@ -626,7 +653,7 @@ OIDC 是 OAuth2 的**身份层扩展**：
 | **id_token** | 无 | JWT 格式，包含用户身份信息（sub, name, email） |
 | **scope** | 自定义 | 标准化：`openid`, `profile`, `email` |
 
-#### 5. FastAPI OAuth2 Password Flow 示例
+### FastAPI OAuth2 Password Flow 示例
 
 ```python
 from fastapi import FastAPI, Depends, HTTPException
@@ -651,7 +678,9 @@ async def protected(token: str = Depends(oauth2_scheme)):
 
 ---
 
-### 四、Session vs Token 对比
+<a id="s05"></a>
+
+## 05 · Session vs Token 对比
 
 | 维度 | Session | JWT |
 |------|---------|-----|
@@ -669,9 +698,11 @@ async def protected(token: str = Depends(oauth2_scheme)):
 
 ---
 
-### 五、CORS 跨域
+<a id="s06"></a>
 
-#### 1. 同源策略
+## 06 · CORS 跨域
+
+### 同源策略
 
 浏览器的**同源策略**（Same-Origin Policy）限制跨源 HTTP 请求。"同源"要求**协议 + 域名 + 端口**三者完全一致：
 
@@ -683,7 +714,7 @@ https://web.example.com:443/users  ← ❌ 域名不同
 https://api.example.com:8080/users ← ❌ 端口不同
 ```
 
-#### 2. 预检请求（Preflight）
+### 预检请求（Preflight）
 
 ```mermaid
 sequenceDiagram
@@ -704,7 +735,7 @@ sequenceDiagram
     style S fill:#e74c3c,stroke:#c0392b,color:#fff
 ```
 
-#### 3. 简单请求 vs 预检请求
+### 简单请求 vs 预检请求
 
 | 条件 | 简单请求（直接发送） | 预检请求（先 OPTIONS） |
 |------|---------------------|----------------------|
@@ -714,7 +745,7 @@ sequenceDiagram
 
 > 实际项目中，携带 `Authorization` 头 + `application/json` 的请求**几乎都会触发预检**。
 
-#### 4. FastAPI CORS 配置
+### FastAPI CORS 配置
 
 ```python
 from fastapi import FastAPI
@@ -739,9 +770,11 @@ app.add_middleware(
 
 ---
 
-### 六、API 安全
+<a id="s07"></a>
 
-#### 1. CSRF 防护
+## 07 · API 安全
+
+### CSRF 防护
 
 CSRF（Cross-Site Request Forgery）利用浏览器自动携带 Cookie 的特性：
 
@@ -756,7 +789,7 @@ CSRF（Cross-Site Request Forgery）利用浏览器自动携带 Cookie 的特性
 - **SameSite Cookie**：`Set-Cookie: session=xxx; SameSite=Strict`（推荐 `Lax`）
 - **JWT 方案天然免疫**：Token 放在 Authorization Header 中手动携带，不会被浏览器自动附加
 
-#### 2. 限流（Rate Limiting）
+### 限流（Rate Limiting）
 
 | 算法 | 原理 | 优势 | 劣势 |
 |------|------|------|------|
@@ -765,7 +798,7 @@ CSRF（Cross-Site Request Forgery）利用浏览器自动携带 Cookie 的特性
 | **固定窗口** | 按固定时间段统计 | 简单 | 窗口边界突发 |
 | **漏桶** | 请求入桶，匀速流出 | 流量平滑 | 不允许突发 |
 
-#### 3. API Key 认证
+### API Key 认证
 
 ```python
 from fastapi import FastAPI, Security, HTTPException
@@ -786,7 +819,7 @@ async def get_data(api_key: str = Security(verify_api_key)):
     return {"data": "internal resource", "authenticated_by": "api_key"}
 ```
 
-#### 4. SQL 注入防护
+### SQL 注入防护
 
 ```python
 # ❌ 危险：字符串拼接
@@ -800,7 +833,7 @@ cursor.execute("SELECT * FROM users WHERE name = %s", (user_input,))
 User.query.filter(User.name == user_input).all()
 ```
 
-#### 5. FastAPI 限流中间件（Redis + 滑动窗口）
+### FastAPI 限流中间件（Redis + 滑动窗口）
 
 ```python
 import time
@@ -846,9 +879,11 @@ async def rate_limit_middleware(request: Request, call_next):
 
 ---
 
-### 七、WebSocket
+<a id="s08"></a>
 
-#### 1. HTTP vs WebSocket
+## 08 · WebSocket
+
+### HTTP vs WebSocket
 
 | 维度 | HTTP | WebSocket |
 |------|------|-----------|
@@ -859,7 +894,7 @@ async def rate_limit_middleware(request: Request, call_next):
 | **头部开销** | 每次携带完整 Header | 握手后仅 2-14 字节帧头 |
 | **适用场景** | CRUD、RESTful API | 实时聊天、推送、股票行情 |
 
-#### 2. 握手过程
+### 握手过程
 
 ```
 客户端请求：
@@ -879,7 +914,7 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 
 > 握手阶段使用 HTTP，完成后升级为 WebSocket 协议，后续通信不再走 HTTP。
 
-#### 3. 心跳机制
+### 心跳机制
 
 ```python
 # WebSocket Ping/Pong 帧保活
@@ -900,7 +935,7 @@ async def heartbeat(websocket, interval=30, timeout=10):
         await asyncio.sleep(interval)
 ```
 
-#### 4. WebSocket 认证
+### WebSocket 认证
 
 WebSocket 握手阶段是 HTTP 请求，可以在此阶段传递 Token：
 
@@ -916,7 +951,7 @@ ws://server.com/ws?token=xxx
 # 服务端验证后才开始正式通信
 ```
 
-#### 5. FastAPI WebSocket 聊天室示例
+### FastAPI WebSocket 聊天室示例
 
 ```python
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -961,7 +996,7 @@ async def websocket_endpoint(websocket: WebSocket, room: str, username: str):
         await manager.broadcast(room, f"📢 {username} 离开了房间", websocket)
 ```
 
-#### 6. 断线重连策略（客户端）
+### 断线重连策略（客户端）
 
 ```javascript
 // 指数退避重连（前端 JavaScript 示例）
@@ -989,9 +1024,11 @@ class ReconnectingWebSocket {
 
 ---
 
-### 八、GraphQL 简介
+<a id="s09"></a>
 
-#### 1. 核心思想
+## 09 · GraphQL 简介
+
+### 核心思想
 
 传统 REST：**一个资源一个端点**，客户端可能需要多次请求 + 获得冗余字段。
 GraphQL：**一个端点，客户端声明需要什么数据**，服务端精确返回。
@@ -1022,7 +1059,7 @@ query {
 }
 ```
 
-#### 2. Query / Mutation / Subscription
+### Query / Mutation / Subscription
 
 | 操作 | 用途 | 等价 REST |
 |------|------|-----------|
@@ -1030,7 +1067,7 @@ query {
 | **Mutation** | 修改数据 | POST / PUT / DELETE |
 | **Subscription** | 实时推送 | WebSocket 推送 |
 
-#### 3. Python 库对比
+### Python 库对比
 
 | 库 | 风格 | 适配框架 | 特点 |
 |---|------|---------|------|
@@ -1061,7 +1098,7 @@ app = FastAPI()
 app.include_router(GraphQLRouter(schema), prefix="/graphql")
 ```
 
-#### 4. GraphQL vs REST 选型
+### GraphQL vs REST 选型
 
 | 维度 | REST | GraphQL |
 |------|------|---------|
@@ -1075,7 +1112,7 @@ app.include_router(GraphQLRouter(schema), prefix="/graphql")
 
 > **选型结论**：简单 CRUD 后台用 **REST**；复杂关系查询 + 多端适配用 **GraphQL**；两者可以共存。
 
-#### 5. N+1 问题与 DataLoader
+### N+1 问题与 DataLoader
 
 ```python
 # N+1 问题：查询 10 个用户 → 1 次查 users + 10 次查 orders
@@ -1098,11 +1135,13 @@ order_loader = DataLoader(load_fn=load_orders)
 
 ---
 
-### 十一、知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 ```
 API 设计与认证鉴权
-├── RESTful API 设计               → [[REST 成熟度模型]]
+├── RESTful API 设计               → REST 成熟度模型
 │   ├── 资源命名                   → 名词复数、嵌套 ≤ 2 层
 │   ├── HTTP 方法语义              → GET/POST/PUT/PATCH/DELETE
 │   ├── 状态码规范                 → 2xx/4xx/5xx
@@ -1112,7 +1151,7 @@ API 设计与认证鉴权
 │   ├── 版本管理                   → URL 路径 / Header
 │   └── HATEOAS                    → 超媒体驱动（了解）
 │
-├── JWT 认证                       → [[认证与鉴权]]
+├── JWT 认证                       → 认证与鉴权
 │   ├── 结构                       → Header.Payload.Signature
 │   ├── 签名算法                   → HS256(对称) vs RS256(非对称)
 │   ├── 标准字段                   → iss/sub/exp/iat/jti
@@ -1120,7 +1159,7 @@ API 设计与认证鉴权
 │   ├── Token 吊销                 → Redis 黑名单 + TTL
 │   └── 安全陷阱                   → Payload 可逆 / alg=none 攻击
 │
-├── OAuth2                         → [[OAuth2 协议]]
+├── OAuth2                         → OAuth2 协议
 │   ├── 四个角色                   → Owner/Client/AuthServer/ResourceServer
 │   ├── Authorization Code         → 最安全、两步换 Token
 │   ├── PKCE                       → SPA/移动端无 secret 方案
@@ -1128,18 +1167,18 @@ API 设计与认证鉴权
 │   ├── OIDC                       → 身份层扩展、id_token
 │   └── Python 库                  → authlib / FastAPI OAuth2
 │
-├── Session vs Token               → [[Web 认证方案]]
+├── Session vs Token               → Web 认证方案
 │   ├── 有状态 vs 无状态
 │   ├── 可扩展性 vs 吊销能力
 │   └── Cookie vs Header
 │
-├── CORS 跨域                      → [[浏览器安全策略]]
+├── CORS 跨域                      → 浏览器安全策略
 │   ├── 同源策略                   → 协议 + 域名 + 端口
 │   ├── 预检请求                   → OPTIONS + Access-Control-*
 │   ├── 简单 vs 预检判定           → 方法/Content-Type/自定义Header
 │   └── FastAPI CORSMiddleware     → allow_origins 不用 *
 │
-├── API 安全                       → [[Web 安全]]
+├── API 安全                       → Web 安全
 │   ├── CSRF 防护                  → SameSite Cookie / Token
 │   ├── 限流                       → 令牌桶 / 滑动窗口 / Redis
 │   ├── 输入验证                   → Pydantic / DRF Serializer
@@ -1147,7 +1186,7 @@ API 设计与认证鉴权
 │   ├── XSS 防护                   → CSP / 输出转义
 │   └── API Key                    → Header / 服务间调用
 │
-├── WebSocket                      → [[实时通信]]
+├── WebSocket                      → 实时通信
 │   ├── 全双工 vs 请求-响应
 │   ├── 握手                       → HTTP Upgrade → 101
 │   ├── 心跳                       → Ping/Pong 帧
@@ -1155,16 +1194,20 @@ API 设计与认证鉴权
 │   ├── 断线重连                   → 指数退避
 │   └── Python 实现                → FastAPI / Django Channels
 │
-├── GraphQL                        → [[GraphQL 入门]]
+├── GraphQL                        → GraphQL 入门
 │   ├── Query/Mutation/Subscription
 │   ├── N+1 问题                   → DataLoader 批量加载
 │   ├── Python 库                  → Strawberry / Graphene
 │   └── vs REST 选型               → 关系复杂度 / 多端适配
 │
 └── 关联
-    ├── [[Day05-Web框架深度]]       → WSGI/ASGI 与框架选型
-    ├── [[Day06-数据库与ORM]]       → 数据持久化与查询优化
-    ├── [[Day04-并发编程]]          → asyncio 异步 API
-    ├── [[微服务架构]]              → 服务间认证与 API 网关
-    └── [[网络协议基础]]            → HTTP/HTTPS/TCP 底层
+    ├── Web框架深度       → WSGI/ASGI 与框架选型
+    ├── 数据库与ORM       → 数据持久化与查询优化
+    ├── 并发编程          → asyncio 异步 API
+    ├── 微服务架构              → 服务间认证与 API 网关
+    └── 网络协议基础            → HTTP/HTTPS/TCP 底层
 ```
+
+---
+
+[← 上一篇 · Python ORM 与数据库访问](Day06-ORM与数据库交互.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · pytest、Mock 与代码质量 →](Day08-测试与代码质量.md)

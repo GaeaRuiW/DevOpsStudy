@@ -1,12 +1,33 @@
-## Kubernetes 生产排障 Runbook —— Pod / Node / 网络 / 存储 / 控制面全链路
+# Kubernetes 生产排障手册
 
-> **关联主题**：[[Linux网络与系统排障]] · [[IncidentResponse与RCA]] · [[CNI底层原理]] · [[Kube-APIServer 与 etcd]] · [[Service 与 Endpoints]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [09 Kubernetes 存储与集群运维](../../CATALOG.md#unit-09) · 第 10 课
+
+> **学习目标**　从 Pod 状态、事件和日志中找出下一项检查。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · 排障总原则：先分层，再定位](#s02)
+- [03 · Pod 常见故障排查](#s03)
+- [04 · 网络故障排查](#s04)
+- [05 · Node NotReady 排查](#s05)
+- [06 · 控制面故障排查](#s06)
+- [07 · CNI 网络故障](#s07)
+- [08 · 存储故障排查](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Linux网络与系统排障](../操作系统/Linux网络与系统排障.md) · [IncidentResponse与RCA](../可观测性/IncidentResponse与RCA.md) · [CNI底层原理](../网络/CNI底层原理.md) · [Kube-APIServer 与 etcd](Kube-APIServer%20与%20etcd.md) · [Service 与 Endpoints](Service%20与%20Endpoints.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
 
-#### 排障决策树
+## 01 · 全景图
+
+### 排障决策树
 
 ```mermaid
 flowchart TD
@@ -59,7 +80,7 @@ flowchart TD
     style S2 fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-#### 故障分类速查表
+### 故障分类速查表
 
 | 分类 | 典型现象 | 首要排查命令 |
 |------|---------|-------------|
@@ -71,7 +92,9 @@ flowchart TD
 
 ---
 
-### 一、排障总原则：先分层，再定位
+<a id="s02"></a>
+
+## 02 · 排障总原则：先分层，再定位
 
 Kubernetes 故障不要一上来就猜。**先按层次切，逐层排除**：
 
@@ -106,9 +129,11 @@ kubectl get deploy,rs,pod,svc,ep,ing -n <ns>
 
 ---
 
-### 二、Pod 常见故障排查
+<a id="s03"></a>
 
-#### 2.1 Pod 故障状态速查表
+## 03 · Pod 常见故障排查
+
+### Pod 故障状态速查表
 
 | Status | 含义 | 首要命令 | 常见根因 |
 |--------|------|---------|---------|
@@ -120,7 +145,7 @@ kubectl get deploy,rs,pod,svc,ep,ing -n <ns>
 | **Error** | 容器非零退出 | `kubectl logs` | 应用运行时错误 |
 | **Init:CrashLoopBackOff** | initContainer 崩溃 | `kubectl logs <pod> -c <init>` | 依赖未就绪 / 脚本错误 |
 
-#### 2.2 Pod Pending 排查
+### Pod Pending 排查
 
 Pending = Pod 还没有成功调度或依赖资源没准备好。
 
@@ -139,7 +164,7 @@ kubectl describe pod <pod> -n <ns>
 
 ⚠️ **资源碎片陷阱**：集群总资源充足但每个节点剩余不够。例如 10 个节点各剩 1 CPU，Pod 请求 4 CPU，总计 10 CPU 空闲但调度仍失败。
 
-#### 2.3 CrashLoopBackOff 排查
+### CrashLoopBackOff 排查
 
 CrashLoopBackOff = 容器启动后反复退出，kubelet 按指数退避重启。
 
@@ -158,7 +183,7 @@ kubectl get pod <pod> -n <ns> -o yaml    # 看 restartCount / terminationMessage
 | Liveness 过于激进 | 应用慢启动被杀 | 增加 **startupProbe** 或调大 initialDelaySeconds |
 | 权限问题 | permission denied | 检查 securityContext / fsGroup / volume 权限 |
 
-#### 2.4 ImagePullBackOff 排查
+### ImagePullBackOff 排查
 
 ```bash
 kubectl describe pod <pod> -n <ns>   # 看 Events 中具体错误消息
@@ -181,7 +206,7 @@ kubectl describe pod <pod> -n <ns>   # 看 Events 中具体错误消息
   → registry 是否限流或故障
 ```
 
-#### 2.5 OOMKilled 排查
+### OOMKilled 排查
 
 ```bash
 kubectl describe pod <pod> -n <ns>
@@ -204,9 +229,11 @@ kubectl describe pod <pod> -n <ns>
 
 ---
 
-### 三、网络故障排查
+<a id="s04"></a>
 
-#### 网络排障分层图
+## 04 · 网络故障排查
+
+### 网络排障分层图
 
 ```mermaid
 flowchart LR
@@ -226,7 +253,7 @@ flowchart LR
     style LB fill:#e74c3c,stroke:#c0392b,color:#fff
 ```
 
-#### 3.1 Service 能解析但连不上
+### Service 能解析但连不上
 
 ```bash
 nslookup mysvc.ns.svc.cluster.local  # ✅ 成功
@@ -251,7 +278,7 @@ kubectl get pod -n <ns> --show-labels           # label 是否匹配 selector
 
 **最常见 Top 5 根因**：① Service selector 与 Pod label 不匹配 ② targetPort 写错 ③ Readiness Probe 失败导致 Pod 未加入 Endpoints ④ NetworkPolicy 拦截 ⑤ kube-proxy 异常
 
-#### 3.2 Ingress 502/504 排查
+### Ingress 502/504 排查
 
 ```text
 完整链路：Client → LB/DNS → Ingress Controller → Ingress Rule → Service → Endpoints → Pod
@@ -275,7 +302,7 @@ kubectl exec -n ingress-nginx <ctrl-pod> -- curl <svc>.<ns>.svc.cluster.local:<p
 | Timeout | `proxy-read-timeout` / `proxy-send-timeout` 是否太短 |
 | Protocol | backend-protocol 是否配置错误（HTTP vs HTTPS） |
 
-#### 3.3 DNS 失败排查
+### DNS 失败排查
 
 ```bash
 # 1. 检查 Pod 内 DNS 配置
@@ -299,7 +326,9 @@ kubectl get svc -n kube-system kube-dns
 
 ---
 
-### 四、Node NotReady 排查
+<a id="s05"></a>
+
+## 05 · Node NotReady 排查
 
 ```bash
 kubectl describe node <node>               # 看 Conditions 和 Events
@@ -334,9 +363,11 @@ systemctl status containerd && journalctl -u containerd --since "10m ago"
 
 ---
 
-### 五、控制面故障排查
+<a id="s06"></a>
 
-#### 控制面排查流程图
+## 06 · 控制面故障排查
+
+### 控制面排查流程图
 
 ```mermaid
 flowchart TD
@@ -362,7 +393,7 @@ flowchart TD
     style OK fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-#### 控制面组件健康检查表
+### 控制面组件健康检查表
 
 | 组件 | 健康检查命令 | 关键指标 |
 |------|------------|---------|
@@ -373,7 +404,7 @@ flowchart TD
 | **CoreDNS** | `kubectl get pod -n kube-system -l k8s-app=kube-dns` | Pod Running |
 | **kube-proxy** | `kubectl get ds -n kube-system kube-proxy` | 所有节点都有 Pod |
 
-#### 5.1 etcd 故障排查与恢复
+### etcd 故障排查与恢复
 
 **健康检查**：
 
@@ -432,7 +463,7 @@ etcdctl member add etcd-new --peer-urls=https://<new-ip>:2380
 # 4. 在新节点启动 etcd（initial-cluster-state=existing）
 ```
 
-#### 5.2 APIServer 性能与限流
+### APIServer 性能与限流
 
 **性能排查命令**：
 
@@ -470,7 +501,7 @@ kubectl get prioritylevelconfiguration
 - **PriorityLevelConfiguration**：定义并发共享和排队策略
 - 系统请求（system:masters）默认拥有最高优先级（exempt）
 
-#### 5.3 Scheduler 调度失败分析
+### Scheduler 调度失败分析
 
 ```bash
 # 查看调度失败事件
@@ -499,9 +530,11 @@ kubectl get pod <pod> -o yaml | grep -A20 'conditions:'
 
 ---
 
-### 六、CNI 网络故障
+<a id="s07"></a>
 
-#### CNI 故障分类表
+## 07 · CNI 网络故障
+
+### CNI 故障分类表
 
 | 故障类型 | 现象 | 排查命令 |
 |---------|------|---------|
@@ -511,7 +544,7 @@ kubectl get pod <pod> -o yaml | grep -A20 'conditions:'
 | iptables 规则异常 | Service 不通 / 部分流量丢失 | `iptables -t nat -L -n` / `ipvsadm -Ln` |
 | kube-proxy 异常 | Service 全部不通 | `kubectl get pod -n kube-system -l k8s-app=kube-proxy` |
 
-#### 6.1 Pod 无 IP（IP 地址池耗尽）
+### Pod 无 IP（IP 地址池耗尽）
 
 ```bash
 # 检查 CNI 插件日志
@@ -531,7 +564,7 @@ aws ec2 describe-instances --instance-id <id> --query 'Reservations[].Instances[
 
 修复：① 扩大 IP CIDR ② 清理已释放但未回收的 IP ③ 配置 `WARM_IP_TARGET` / `MINIMUM_IP_TARGET`
 
-#### 6.2 跨节点 Pod 不通
+### 跨节点 Pod 不通
 
 ```bash
 # 在 Pod 内 ping 另一节点的 Pod IP
@@ -549,7 +582,7 @@ tcpdump -i flannel.1 -nn         # 在 overlay 接口抓包
 
 常见根因：① VXLAN 对端 FDB 表项丢失 ② 节点间 UDP 8472 端口被防火墙拦截 ③ 路由表缺失 ④ MTU 不匹配（overlay 需要减小 MTU）
 
-#### 6.3 iptables/ipvs 规则异常
+### iptables/ipvs 规则异常
 
 ```bash
 # iptables 模式
@@ -569,9 +602,11 @@ kubectl delete pod -n kube-system -l k8s-app=kube-proxy
 
 ---
 
-### 七、存储故障排查
+<a id="s08"></a>
 
-#### 7.1 PVC Pending
+## 08 · 存储故障排查
+
+### PVC Pending
 
 ```bash
 kubectl get pvc -n <ns>
@@ -590,7 +625,7 @@ kubectl logs -n kube-system deploy/<csi-controller>  # CSI 日志
 | PV 已绑定其他 PVC | `no persistent volumes available` | 创建新 PV 或释放旧 PV |
 | accessModes 不匹配 | 无法匹配合适 PV | 检查 PVC 和 PV 的 accessModes |
 
-#### 7.2 Volume 挂载失败
+### Volume 挂载失败
 
 ```bash
 kubectl describe pod <pod> -n <ns>    # 看 FailedMount / FailedAttachVolume
@@ -609,7 +644,7 @@ dmesg | grep -i "xfs\|ext4\|mount"
 | **CSI Driver 未安装** | `unknown driver` | 部署对应的 CSI Driver |
 | **文件系统损坏** | mount 失败 / fsck 错误 | 在节点上手动 fsck 修复 |
 
-#### 7.3 CSI Driver 故障
+### CSI Driver 故障
 
 ```bash
 # 检查 CSI Driver 注册状态
@@ -625,7 +660,7 @@ kubectl logs -n kube-system <csi-node-pod> -c csi-driver
 kubectl get volumeattachment
 ```
 
-#### 7.4 存储性能问题
+### 存储性能问题
 
 ```bash
 # 在 Pod 内测试 IO 性能
@@ -641,36 +676,42 @@ iotop -o
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```text
 Kubernetes 生产排障
-├── Pod 故障 [[Pod 生命周期]]
+├── Pod 故障 Pod 生命周期
 │   ├── Pending → 调度 / PVC / 资源
 │   ├── CrashLoopBackOff → 日志 / 配置 / 探针
 │   ├── ImagePullBackOff → 镜像 / 凭证 / 网络
-│   ├── OOMKilled → Limits / cgroup / QoS [[发布策略与资源管理]]
+│   ├── OOMKilled → Limits / cgroup / QoS 发布策略与资源管理
 │   └── Evicted → 节点压力
-├── 网络故障 [[Service 与 Endpoints]] [[CNI底层原理]]
+├── 网络故障 Service 与 Endpoints CNI底层原理
 │   ├── DNS → CoreDNS / resolv.conf / 上游
 │   ├── Service → Endpoints / kube-proxy / iptables
 │   ├── Ingress → Controller / Rule / TLS / Backend
 │   └── CNI → IP 分配 / Overlay / 路由 / MTU
-├── 节点故障 [[Linux网络与系统排障]]
+├── 节点故障 Linux网络与系统排障
 │   ├── NotReady → kubelet / containerd / CNI
 │   ├── DiskPressure → 清理镜像 / 日志轮转
 │   └── PIDPressure → 定位 fork bomb / 限制 PID
-├── 控制面故障 [[Kube-APIServer 与 etcd]] [[控制循环与调度]]
+├── 控制面故障 Kube-APIServer 与 etcd 控制循环与调度
 │   ├── etcd → 健康检查 / NOSPACE / 快照恢复 / 成员替换
 │   ├── APIServer → APF 限流 / 审计日志 / 延迟分析
 │   ├── Scheduler → Taint / Affinity / 资源碎片
 │   └── Controller Manager → Leader 选举 / 控制循环
-├── 存储故障 [[CSI 与存储架构]]
+├── 存储故障 CSI 与存储架构
 │   ├── PVC Pending → StorageClass / Provisioner / AZ
 │   ├── 挂载失败 → fsGroup / CSI Driver / 设备冲突
 │   └── 性能 → IOPS / 网络存储延迟
-└── 方法论 [[IncidentResponse与RCA]]
+└── 方法论 IncidentResponse与RCA
     ├── 分层排障：应用 → K8s → Node → Network → Storage → Control Plane
     ├── 工具链：kubectl describe/logs/events + etcdctl + metrics + tcpdump
     └── 黄金法则：先看 Events，再看 Logs，最后查底层
 ```
+
+---
+
+[← 上一篇 · 集群容量规划与节点维护](生产运维与集群规划.md) · [本单元目录](../../CATALOG.md#unit-09) · [下一篇 · DAG 流水线与质量门禁 →](../CICD/DAG流水线与质量门禁.md)

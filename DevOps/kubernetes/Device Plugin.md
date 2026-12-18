@@ -1,25 +1,45 @@
-# Device Plugin —— 让 K8s 调度 GPU 与专用硬件
+# Device Plugin 与 GPU 分配
 
-> **DevOps 核心知识点**： K8s 原生只认识 CPU 和内存，GPU/FPGA/RDMA 网卡这些异构设备是怎么被调度的？nvidia-device-plugin 的注册和分配流程是什么？为什么 GPU 不走 [[Cgroup]]？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [07 Kubernetes 调度与资源管理](../../CATALOG.md#unit-07) · 第 07 课
+
+> **学习目标**　设备如何注册为节点资源，并分配给请求它的容器？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · K8s 原生资源的局限](#s01)
+- [02 · Device Plugin 架构](#s02)
+- [03 · gRPC 接口详解](#s03)
+- [04 · NVIDIA Device Plugin 深度拆解](#s04)
+- [05 · GPU 为什么不走 Cgroup？](#s05)
+- [06 · 其他 Device Plugin 实例](#s06)
+- [07 · 调度链路全景](#s07)
+- [08 · 生产运维要点](#s08)
+
+</details>
+
+> **思考题**　K8s 原生只认识 CPU 和内存，GPU/FPGA/RDMA 网卡这些异构设备是怎么被调度的？nvidia-device-plugin 的注册和分配流程是什么？为什么 GPU 不走 [Cgroup](../操作系统/Cgroup.md)？
 >
-> **关联主题**：Device Plugin 是 AI 算力调度的基石，与 [[Scheduler打分机制|Scheduler 打分]]、[[Operator与CRD|Operator]] 协同构建完整的异构资源管理体系。在 [[大模型推理平台]] 中是 GPU 资源分配的核心组件，在 [[千卡AI训练集群调度]] 中负责 GPU 与 RDMA 设备注册。
+> **延伸阅读**　Device Plugin 是 AI 算力调度的基石，与 [Scheduler 打分](Scheduler打分机制.md)、[Operator](Operator与CRD.md) 协同构建完整的异构资源管理体系。在 [大模型推理平台](../系统设计/大模型推理平台.md) 中是 GPU 资源分配的核心组件，在 [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md) 中负责 GPU 与 RDMA 设备注册。
 
 ---
 
-## 一、K8s 原生资源的局限
+<a id="s01"></a>
+
+## 01 · K8s 原生资源的局限
 
 K8s 原生调度器只理解两种资源：
 
 | 原生资源 | 管理方式 | 隔离机制 |
 |----------|----------|----------|
-| `cpu` | requests/limits | [[Cgroup]] cpu subsystem (CFS) |
-| `memory` | requests/limits | [[Cgroup]] memory subsystem (OOM Kill) |
+| `cpu` | requests/limits | [Cgroup](../操作系统/Cgroup.md) cpu subsystem (CFS) |
+| `memory` | requests/limits | [Cgroup](../操作系统/Cgroup.md) memory subsystem (OOM Kill) |
 
 **问题**：以下硬件 K8s 完全不认识：
 
 - **GPU** —— NVIDIA / AMD / Intel 独立显卡
 - **FPGA** —— 现场可编程门阵列（硬件加速）
-- **InfiniBand RDMA NIC** —— 高性能计算网络（参考 [[RDMA与RoCEv2]]）
+- **InfiniBand RDMA NIC** —— 高性能计算网络（参考 [RDMA与RoCEv2](../网络/RDMA与RoCEv2.md)）
 - **SR-IOV VF** —— 网卡虚拟化功能（Virtual Function）
 - **TPU / NPU** —— AI 专用加速芯片
 
@@ -32,7 +52,9 @@ K8s 原生调度器只理解两种资源：
 
 ---
 
-## 二、Device Plugin 架构
+<a id="s02"></a>
+
+## 02 · Device Plugin 架构
 
 ```mermaid
 graph TB
@@ -69,7 +91,7 @@ kubelet 更新 Node.Status.Capacity: nvidia.com/gpu=8
     ↓
 用户提交 Pod：requests nvidia.com/gpu: 2
     ↓
-Scheduler Filter → 只选 Capacity 满足的节点（→ [[Scheduler打分机制]]）
+Scheduler Filter → 只选 Capacity 满足的节点（→ Scheduler打分机制）
     ↓
 Scheduler Score → 选最优节点 → Bind
     ↓
@@ -82,7 +104,9 @@ Plugin 返回：设备文件路径 + 环境变量 + Volume Mount
 
 ---
 
-## 三、gRPC 接口详解
+<a id="s03"></a>
+
+## 03 · gRPC 接口详解
 
 Device Plugin 与 kubelet 通过 **Unix Domain Socket** 通信，路径：`/var/lib/kubelet/device-plugins/`
 
@@ -143,9 +167,11 @@ message DeviceSpec {
 
 ---
 
-## 四、NVIDIA Device Plugin 深度拆解
+<a id="s04"></a>
 
-`nvidia-device-plugin` 以 [[DaemonSet]] 部署到每个 GPU 节点。
+## 04 · NVIDIA Device Plugin 深度拆解
+
+`nvidia-device-plugin` 以 [DaemonSet](DaemonSet.md) 部署到每个 GPU 节点。
 
 ### 启动与注册流程
 
@@ -238,7 +264,9 @@ spec:
 
 ---
 
-## 五、GPU 为什么不走 Cgroup？
+<a id="s05"></a>
+
+## 05 · GPU 为什么不走 Cgroup？
 
 这是常见问题，需要清晰区分 CPU/Memory 与 GPU 的隔离机制差异。
 
@@ -269,7 +297,7 @@ spec:
 
 - A100 可切分为最多 **7 个独立 GPU 实例**
 - 每个实例有独立的显存、SM（流多处理器）、L2 Cache
-- 硬件级隔离，互不干扰，通过 [[Operator与CRD|GPU Operator]] 自动管理 MIG Profile
+- 硬件级隔离，互不干扰，通过 [GPU Operator](Operator与CRD.md) 自动管理 MIG Profile
 
 **Time-Slicing**：
 
@@ -279,7 +307,9 @@ spec:
 
 ---
 
-## 六、其他 Device Plugin 实例
+<a id="s06"></a>
+
+## 06 · 其他 Device Plugin 实例
 
 | 设备类型 | Plugin 名称 | 资源名 | 用途 |
 |----------|-------------|--------|------|
@@ -287,14 +317,16 @@ spec:
 | AMD GPU | `amd-gpu-device-plugin` | `amd.com/gpu` | ROCm 计算 |
 | Intel GPU | `intel-gpu-plugin` | `gpu.intel.com/i915` | 视频转码 / 推理 |
 | Intel FPGA | `intel-fpga-plugin` | `fpga.intel.com/af` | 硬件加速（金融、基因组学） |
-| RDMA / InfiniBand | `rdma-device-plugin` | `rdma/hca` | HPC 高性能网络 → [[RDMA与RoCEv2]] |
+| RDMA / InfiniBand | `rdma-device-plugin` | `rdma/hca` | HPC 高性能网络 → [RDMA与RoCEv2](../网络/RDMA与RoCEv2.md) |
 | SR-IOV NIC | `sriov-network-device-plugin` | `intel.com/sriov_netdevice` | 高性能网络直通 |
 | Intel QAT | `intel-qat-plugin` | `qat.intel.com/generic` | 加解密 / 压缩加速 |
 | Xilinx FPGA | `xilinx-device-plugin` | `xilinx.com/fpga` | 视频处理 / AI 推理 |
 
 ---
 
-## 七、调度链路全景
+<a id="s07"></a>
+
+## 07 · 调度链路全景
 
 ```mermaid
 graph LR
@@ -314,28 +346,30 @@ graph LR
 
 **关键链路说明**：
 
-1. **Filter 阶段**（→ [[Scheduler打分机制]]）：Scheduler 检查 `Node.Status.Allocatable`，过滤掉 GPU 数量不足的节点
+1. **Filter 阶段**（→ [Scheduler打分机制](Scheduler打分机制.md)）：Scheduler 检查 `Node.Status.Allocatable`，过滤掉 GPU 数量不足的节点
 2. **Score 阶段**：可配置策略（如 `MostAllocated` 紧凑调度，减少 GPU 碎片）
 3. **Allocate 阶段**：kubelet 选择具体的 GPU 设备 ID，调用 Plugin 获取挂载信息
 4. **Topology 感知**：kubelet `TopologyManager` 确保 GPU 和 NIC 在同一 NUMA 节点（减少跨 NUMA 延迟）
 
 ---
 
-## 八、生产运维要点
+<a id="s08"></a>
+
+## 08 · 生产运维要点
 
 ### GPU 监控体系
 
 ```
 DCGM Exporter (DaemonSet)
     ↓ 采集 GPU 指标
-Prometheus (→ [[安全与可观测性|Prometheus]])
+Prometheus (→ Prometheus)
     ↓ 存储 + 告警规则
 Grafana Dashboard
     ↓ 可视化
 告警: GPU 温度 > 85°C / 显存使用 > 95% / ECC 错误
 ```
 
-> **GPU 可观测**：DCGM Exporter 指标采集详解与 XID 故障自愈见 [[DCGM与GPU可观测]]。
+> **GPU 可观测**：DCGM Exporter 指标采集详解与 XID 故障自愈见 [DCGM与GPU可观测](../可观测性/DCGM与GPU可观测.md)。
 
 ### 关键监控指标
 
@@ -377,7 +411,7 @@ affinity:
 
 ### MIG 配置自动化
 
-通过 [[Operator与CRD|GPU Operator]] 管理 MIG Profile：
+通过 [GPU Operator](Operator与CRD.md) 管理 MIG Profile：
 
 ```yaml
 apiVersion: nvidia.com/v1alpha1
@@ -390,3 +424,7 @@ spec:
   - "1g.5gb"
   - "1g.5gb"
 ```
+
+---
+
+[← 上一篇 · 调度器打分与节点选择](Scheduler打分机制.md) · [本单元目录](../../CATALOG.md#unit-07) · [下一篇 · 滚动发布、资源配额与弹性伸缩 →](发布策略与资源管理.md)

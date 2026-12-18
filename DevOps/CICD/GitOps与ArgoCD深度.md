@@ -1,20 +1,42 @@
-## GitOps 与 ArgoCD 深度 —— Pull 模式与配置防漂移
+# GitOps 与 Argo CD 同步
 
-> **DevOps 核心知识点**：Push 和 Pull 部署模式的核心区别是什么？ArgoCD 的 Diff 引擎如何检测配置漂移？selfHeal 和 prune 是怎么工作的？ApplicationSet 怎么管理 100 个微服务？Sync Wave 如何编排部署顺序？Git 里的密钥怎么管理？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [10 持续集成与交付](../../CATALOG.md#unit-10) · 第 03 课
+
+> **学习目标**　当集群状态偏离仓库声明时，控制器怎样发现并修正？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · Push vs Pull 部署模型](#s01)
+- [02 · ArgoCD 核心架构](#s02)
+- [03 · Application CRD 核心字段](#s03)
+- [04 · 配置防漂移 Self-Heal —— 为什么这很重要？](#s04)
+- [05 · ApplicationSet 批量管理](#s05)
+- [06 · Sync Waves & Hooks —— 部署顺序编排](#s06)
+- [07 · 密钥管理——Git 里不能存明文密码](#s07)
+- [08 · 多集群管理](#s08)
+- [09 · 回滚策略](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **思考题**　Push 和 Pull 部署模式的核心区别是什么？ArgoCD 的 Diff 引擎如何检测配置漂移？selfHeal 和 prune 是怎么工作的？ApplicationSet 怎么管理 100 个微服务？Sync Wave 如何编排部署顺序？Git 里的密钥怎么管理？
 >
-> **关联主题**：CI 阶段如何产出镜像和制品——详见 [[DAG流水线与质量门禁]]。ArgoCD 底层依赖 Helm 渲染——回顾 [[扩展模式与配置管理]]。部署到集群后的发布策略参考 [[发布策略与资源管理]]。RBAC 和安全管控详见 [[安全与可观测性]]。
+> **延伸阅读**　CI 阶段如何产出镜像和制品——详见 [DAG流水线与质量门禁](DAG流水线与质量门禁.md)。ArgoCD 底层依赖 Helm 渲染——回顾 [扩展模式与配置管理](../kubernetes/扩展模式与配置管理.md)。部署到集群后的发布策略参考 [发布策略与资源管理](../kubernetes/发布策略与资源管理.md)。RBAC 和安全管控详见 [安全与可观测性](../kubernetes/安全与可观测性.md)。
 
 ---
 
-### 一、Push vs Pull 部署模型
+<a id="s01"></a>
 
-#### 1. Push 模式——CI 直接推送到集群
+## 01 · Push vs Pull 部署模型
+
+### Push 模式——CI 直接推送到集群
 
 传统 CI/CD 流水线中，CI 跑完构建后直接执行 `kubectl apply` 或 `helm upgrade` 把新版本推送到 K8s 集群。
 
 **问题**：CI 系统（Jenkins / GitHub Actions）必须持有集群的 kubeconfig 凭证。凭证存在 CI 环境中——一旦 CI 被攻破，攻击者直接拿到集群控制权。
 
-#### 2. Pull 模式——集群内部主动拉取
+### Pull 模式——集群内部主动拉取
 
 ArgoCD 运行在 K8s 集群**内部**，持续监听 Git 仓库。当 Git 中的 YAML 发生变更，ArgoCD 自动将变更同步到集群。集群凭证**永远不离开集群**。
 
@@ -53,7 +75,9 @@ sequenceDiagram
 
 ---
 
-### 二、ArgoCD 核心架构
+<a id="s02"></a>
+
+## 02 · ArgoCD 核心架构
 
 ```mermaid
 graph TB
@@ -104,7 +128,9 @@ graph TB
 
 ---
 
-### 三、Application CRD 核心字段
+<a id="s03"></a>
+
+## 03 · Application CRD 核心字段
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -155,9 +181,11 @@ spec:
 
 ---
 
-### 四、配置防漂移 Self-Heal —— 为什么这很重要？
+<a id="s04"></a>
 
-#### 1. 配置漂移是生产事故的头号杀手
+## 04 · 配置防漂移 Self-Heal —— 为什么这很重要？
+
+### 配置漂移是生产事故的头号杀手
 
 ```
 场景：凌晨 3 点，SRE 紧急 kubectl edit deployment myapp --replicas=10 缓解故障
@@ -168,7 +196,7 @@ spec:
 
 配置漂移 = **集群实际状态与 Git 声明不一致**。手动修改不经 Git 审计，无法追溯、无法复现、无法回滚。
 
-#### 2. Self-Heal 工作流
+### Self-Heal 工作流
 
 ```mermaid
 sequenceDiagram
@@ -189,7 +217,7 @@ sequenceDiagram
 
 > **一句话**：Self-Heal 的价值不是"阻止人改线上"，而是确保**一切变更都必须走 Git**——Git commit = 审计记录 = 可回滚 = 可追溯。
 
-#### 3. Prune：Git 删除 = 集群删除
+### Prune：Git 删除 = 集群删除
 
 当你从 Git 仓库中删除一个 Service YAML 文件：
 - `prune: false`（默认）→ 集群中的 Service **不会被删除**，成为"僵尸资源"
@@ -197,11 +225,13 @@ sequenceDiagram
 
 ---
 
-### 五、ApplicationSet 批量管理
+<a id="s05"></a>
+
+## 05 · ApplicationSet 批量管理
 
 某系统有 100 个微服务，手写 100 个 Application CR？不现实。ApplicationSet 通过 **Generator** 自动批量生成。
 
-#### 1. 三种核心 Generator
+### 三种核心 Generator
 
 | Generator | 原理 | 适用场景 |
 |-----------|------|---------|
@@ -209,7 +239,7 @@ sequenceDiagram
 | **Cluster Generator** | 遍历 ArgoCD 注册的所有集群，每个集群 → 一个 Application | 同一应用部署到多集群 |
 | **Matrix Generator** | Git × Cluster 笛卡尔积 | N 个应用 × M 个集群 = N×M 个 Application |
 
-#### 2. Git Generator 示例（管理 100 个微服务）
+### Git Generator 示例（管理 100 个微服务）
 
 假设 Git 仓库结构如下：
 
@@ -264,11 +294,13 @@ spec:
 
 ---
 
-### 六、Sync Waves & Hooks —— 部署顺序编排
+<a id="s06"></a>
+
+## 06 · Sync Waves & Hooks —— 部署顺序编排
 
 K8s 资源之间有依赖顺序：Namespace 必须先于 Deployment 创建，DB Migration 必须先于应用启动。ArgoCD 通过 **Sync Wave** annotation 控制顺序。
 
-#### 1. Sync Wave 编排
+### Sync Wave 编排
 
 ```yaml
 # wave 0：基础设施（最先部署）
@@ -338,7 +370,7 @@ spec:
       restartPolicy: Never
 ```
 
-#### 2. Hook 类型
+### Hook 类型
 
 | Hook | 执行时机 | 典型用途 |
 |------|---------|---------|
@@ -351,7 +383,9 @@ spec:
 
 ---
 
-### 七、密钥管理——Git 里不能存明文密码
+<a id="s07"></a>
+
+## 07 · 密钥管理——Git 里不能存明文密码
 
 GitOps 的核心是"一切存 Git"，但数据库密码、API Token 这些敏感信息不能明文 commit。三种主流方案：
 
@@ -368,9 +402,11 @@ GitOps 的核心是"一切存 Git"，但数据库密码、API Token 这些敏感
 
 ---
 
-### 八、多集群管理
+<a id="s08"></a>
 
-#### 1. ArgoCD 注册多集群
+## 08 · 多集群管理
+
+### ArgoCD 注册多集群
 
 ```bash
 # 注册远程集群到 ArgoCD
@@ -378,7 +414,7 @@ argocd cluster add staging-cluster --name staging
 argocd cluster add prod-cluster --name production
 ```
 
-#### 2. AppProject 限制部署边界
+### AppProject 限制部署边界
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -403,7 +439,7 @@ spec:
       kind: LimitRange                                 # 禁止修改 LimitRange（平台团队管）
 ```
 
-#### 3. ApplicationSet + Cluster Generator = 一份代码多集群部署
+### ApplicationSet + Cluster Generator = 一份代码多集群部署
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -429,11 +465,13 @@ spec:
         namespace: myapp
 ```
 
-> **一句话**：AppProject 是 ArgoCD 的 [[安全与可观测性|RBAC]] 边界——控制"谁能把什么仓库的代码部署到哪个集群的哪个 Namespace"。
+> **一句话**：AppProject 是 ArgoCD 的 [RBAC](../kubernetes/安全与可观测性.md) 边界——控制"谁能把什么仓库的代码部署到哪个集群的哪个 Namespace"。
 
 ---
 
-### 九、回滚策略
+<a id="s09"></a>
+
+## 09 · 回滚策略
 
 | 回滚方式 | 操作 | 优缺点 |
 |---------|------|--------|
@@ -457,17 +495,23 @@ graph LR
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 本文主题 | 关联知识 | 关联笔记 | 关系 |
 |---------|---------|---------|------|
-| Push vs Pull 模型 | CI 流水线产出制品 | [[DAG流水线与质量门禁]] | CI 产出镜像 → CD Pull 模式部署 |
-| ArgoCD Helm 渲染 | Helm 模板引擎、values 覆盖 | [[扩展模式与配置管理]] | ArgoCD 内置 Helm 渲染，helm template 生成 manifest |
-| Application Controller | K8s List-Watch、控制循环 | [[控制循环与调度]] | ArgoCD Controller 本质是自定义控制循环 |
-| Diff 引擎 | APIServer 资源对比 | [[Kube-APIServer 与 etcd]] | Diff 对比 Git manifest 与 etcd 中的 live 资源 |
-| selfHeal / prune | 配置漂移检测 | [[安全与可观测性]] | 防漂移是安全运维的核心要求 |
-| Sync Wave | 部署顺序依赖 | [[发布策略与资源管理]] | 滚动更新、Canary 等策略的前置编排 |
-| 密钥管理 | Vault / Sealed Secrets | [[安全与可观测性]] | Secret 安全加固方案 |
-| 多集群管理 | 集群注册、RBAC 边界 | [[Ingress 与 CNI]] | 多集群网络与流量入口 |
-| 回滚策略 | git revert + 自动同步 | [[发布策略与资源管理]] | 回滚是发布策略的逆操作 |
-| ApplicationSet | 批量管理微服务 | [[大模型推理平台]] | AI 推理多模型批量部署 |
+| Push vs Pull 模型 | CI 流水线产出制品 | [DAG流水线与质量门禁](DAG流水线与质量门禁.md) | CI 产出镜像 → CD Pull 模式部署 |
+| ArgoCD Helm 渲染 | Helm 模板引擎、values 覆盖 | [扩展模式与配置管理](../kubernetes/扩展模式与配置管理.md) | ArgoCD 内置 Helm 渲染，helm template 生成 manifest |
+| Application Controller | K8s List-Watch、控制循环 | [控制循环与调度](../kubernetes/控制循环与调度.md) | ArgoCD Controller 本质是自定义控制循环 |
+| Diff 引擎 | APIServer 资源对比 | [Kube-APIServer 与 etcd](../kubernetes/Kube-APIServer%20与%20etcd.md) | Diff 对比 Git manifest 与 etcd 中的 live 资源 |
+| selfHeal / prune | 配置漂移检测 | [安全与可观测性](../kubernetes/安全与可观测性.md) | 防漂移是安全运维的核心要求 |
+| Sync Wave | 部署顺序依赖 | [发布策略与资源管理](../kubernetes/发布策略与资源管理.md) | 滚动更新、Canary 等策略的前置编排 |
+| 密钥管理 | Vault / Sealed Secrets | [安全与可观测性](../kubernetes/安全与可观测性.md) | Secret 安全加固方案 |
+| 多集群管理 | 集群注册、RBAC 边界 | [Ingress 与 CNI](../kubernetes/Ingress%20与%20CNI.md) | 多集群网络与流量入口 |
+| 回滚策略 | git revert + 自动同步 | [发布策略与资源管理](../kubernetes/发布策略与资源管理.md) | 回滚是发布策略的逆操作 |
+| ApplicationSet | 批量管理微服务 | [大模型推理平台](../系统设计/大模型推理平台.md) | AI 推理多模型批量部署 |
+
+---
+
+[← 上一篇 · DevSecOps 与软件供应链安全](DevSecOps供应链安全.md) · [本单元目录](../../CATALOG.md#unit-10) · [下一篇 · Argo Rollouts 与渐进式交付 →](渐进式交付.md)

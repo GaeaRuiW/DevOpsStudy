@@ -1,10 +1,31 @@
-## AWS 核心服务与 EKS 深度 —— VPC 高级网络 / IAM 纵深 / EKS 生产运维 / 多云对比
+# AWS 网络、身份管理与 EKS
 
-> **关联主题**：[[Terraform与IaC工程化]] · [[安全治理与合规]] · [[成本优化与资源管理]] · [[Kubernetes生产排障Runbook]] · [[CNI底层原理]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [12 云基础设施与自动化](../../CATALOG.md#unit-12) · 第 02 课
+
+> **学习目标**　从网络路由和身份权限两条路径排查集群访问问题。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · VPC 基础：云上的私有网络边界](#s02)
+- [03 · VPC 高级网络 —— Peering / TGW / Endpoint / 混合云](#s03)
+- [04 · Security Group vs NACL（扩展）](#s04)
+- [05 · IAM 纵深 —— Policy / SCP / AssumeRole / OIDC](#s05)
+- [06 · IRSA 与 EKS Pod Identity —— Pod 级最小权限](#s06)
+- [07 · S3 对象存储与 ALB/NLB 选型](#s07)
+- [08 · EKS 架构与生产运维](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Terraform与IaC工程化](Terraform与IaC工程化.md) · [安全治理与合规](../CICD/安全治理与合规.md) · [成本优化与资源管理](成本优化与资源管理.md) · [Kubernetes生产排障Runbook](../kubernetes/Kubernetes生产排障Runbook.md) · [CNI底层原理](../网络/CNI底层原理.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -39,7 +60,9 @@ graph TB
 
 ---
 
-### 一、VPC 基础：云上的私有网络边界
+<a id="s02"></a>
+
+## 02 · VPC 基础：云上的私有网络边界
 
 VPC 是你在 AWS 上切出来的一块隔离网络，所有资源（EC2、EKS、RDS）都必须运行在 VPC 内。
 
@@ -69,12 +92,13 @@ VPC: 10.0.0.0/16  (65536 个 IP)
 | Private Subnet | `0.0.0.0/0 → NAT` 或无默认路由 | EKS Node、RDS、内部服务 |
 | Isolated Subnet | 无任何外网路由 | 数据库、合规敏感资源 |
 
-
 ---
 
-### 二、VPC 高级网络 —— Peering / TGW / Endpoint / 混合云
+<a id="s03"></a>
 
-#### 2.1 VPC Peering
+## 03 · VPC 高级网络 —— Peering / TGW / Endpoint / 混合云
+
+### VPC Peering
 
 两个 VPC 之间的私有网络直连，流量不走公网。
 
@@ -88,7 +112,7 @@ VPC-A (10.0.0.0/16) ←── Peering ──→ VPC-B (10.1.0.0/16)
 - **跨账户/跨 Region 均支持**，但每对 VPC 需要独立 Peering
 - 规模大时 N*(N-1)/2 连接，运维爆炸 → 用 Transit Gateway
 
-#### 2.2 Transit Gateway (TGW)
+### Transit Gateway (TGW)
 
 **Hub-Spoke 架构**：所有 VPC 连到中心 TGW，TGW 做路由枢纽。
 
@@ -114,7 +138,7 @@ graph TB
 
 TGW 优势：**支持传递路由**、集中管理路由表、可做网络隔离（不同路由表关联不同 VPC）。
 
-#### 2.3 VPC Endpoint — 不走公网访问 AWS 服务
+### VPC Endpoint — 不走公网访问 AWS 服务
 
 | 类型 | Gateway Endpoint | Interface Endpoint |
 |------|------------------|--------------------|
@@ -146,7 +170,7 @@ resource "aws_vpc_endpoint" "ecr_api" {
 }
 ```
 
-#### 2.4 PrivateLink — 跨账户/跨 VPC 服务暴露
+### PrivateLink — 跨账户/跨 VPC 服务暴露
 
 PrivateLink 让服务提供方通过 NLB 暴露服务，消费方通过 Interface Endpoint 访问，**流量始终在 AWS 骨干网内**。
 
@@ -158,7 +182,7 @@ Consumer VPC → Interface Endpoint → 私有 IP 访问
 
 典型场景：SaaS 产品对外暴露 API、跨账户微服务调用。
 
-#### 2.5 混合云连接
+### 混合云连接
 
 | 方式 | 带宽 | 延迟 | 成本 | 适用场景 |
 |------|------|------|------|---------|
@@ -178,7 +202,9 @@ Consumer VPC → Interface Endpoint → 私有 IP 访问
 
 ---
 
-### 三、Security Group vs NACL（扩展）
+<a id="s04"></a>
+
+## 04 · Security Group vs NACL（扩展）
 
 | 维度 | Security Group | NACL |
 |------|----------------|------|
@@ -214,9 +240,11 @@ NACL (Stateless):
 
 ---
 
-### 四、IAM 纵深 —— Policy / SCP / AssumeRole / OIDC
+<a id="s05"></a>
 
-#### 4.1 IAM 核心对象
+## 05 · IAM 纵深 —— Policy / SCP / AssumeRole / OIDC
+
+### IAM 核心对象
 
 | 对象 | 作用 | 要点 |
 |------|------|---------|
@@ -227,7 +255,7 @@ NACL (Stateless):
 | Permission Boundary | 权限上限 | 限制即使 Admin 也不能超越的边界 |
 | SCP | 组织级策略 | 在 AWS Organizations 层限制所有账户 |
 
-#### 4.2 IAM Policy JSON 结构
+### IAM Policy JSON 结构
 
 ```json
 {
@@ -251,7 +279,7 @@ NACL (Stateless):
 - **Condition**：加 Region/IP/MFA/Tag 等约束
 - 用 **IAM Access Analyzer** 根据 CloudTrail 日志生成最小权限 Policy
 
-#### 4.3 跨账户 AssumeRole 完整流程
+### 跨账户 AssumeRole 完整流程
 
 ```mermaid
 sequenceDiagram
@@ -297,7 +325,7 @@ export AWS_SESSION_TOKEN="..."
 }
 ```
 
-#### 4.4 SCP 与 Permission Boundary
+### SCP 与 Permission Boundary
 
 | 机制 | 作用范围 | 典型用途 |
 |------|---------|---------|
@@ -306,7 +334,7 @@ export AWS_SESSION_TOKEN="..."
 
 > SCP 是**天花板** — 组织层面限制所有人都不能做的事；Permission Boundary 是**围栏** — 限制某个角色能做的最大范围。两者与 Identity Policy 取**交集**。
 
-#### 4.5 OIDC Federation
+### OIDC Federation
 
 用外部 IdP（GitHub Actions / GitLab CI / Google）的 token 直接 Assume AWS Role，不需要存 AWS 密钥。
 
@@ -321,9 +349,11 @@ GitHub Actions OIDC Token
 
 ---
 
-### 五、IRSA 与 EKS Pod Identity —— Pod 级最小权限
+<a id="s06"></a>
 
-#### 5.1 IRSA (IAM Role for Service Account)
+## 06 · IRSA 与 EKS Pod Identity —— Pod 级最小权限
+
+### IRSA (IAM Role for Service Account)
 
 **错误方式** 💀：
 
@@ -354,7 +384,7 @@ metadata:
     eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/MyAppS3ReadRole
 ```
 
-#### 5.2 EKS Pod Identity（IRSA 的演进）
+### EKS Pod Identity（IRSA 的演进）
 
 2023 年 AWS 推出的新方案，**不再需要在 ServiceAccount 上写 annotation**，改为在 EKS 控制台/API 直接绑定 SA ↔ Role。
 
@@ -366,12 +396,13 @@ metadata:
 | 最小权限 | ✅ Pod 级 | ✅ Pod 级 |
 | 推荐 | 存量集群 | 新集群优先 |
 
-
 ---
 
-### 六、S3 对象存储与 ALB/NLB 选型
+<a id="s07"></a>
 
-#### 6.1 S3 核心概念
+## 07 · S3 对象存储与 ALB/NLB 选型
+
+### S3 核心概念
 
 | 概念 | 说明 |
 |------|------|
@@ -384,7 +415,7 @@ metadata:
 
 典型 DevOps 用途：Terraform state backend、CI 构建产物、日志归档、制品存储（类比 MinIO）。
 
-#### 6.2 ALB vs NLB 选型
+### ALB vs NLB 选型
 
 | 维度 | ALB (L7) | NLB (L4) |
 |------|----------|----------|
@@ -413,7 +444,6 @@ metadata:
 
 **性能参考**（AWS 基准）：ALB 新建连接 ~数万/s、p99 延迟 1-5ms；NLB 新建连接 ~数百万/s、p99 延迟 ~100μs、无需预热。
 
-
 **EKS 中两种入口模式**：
 
 ```text
@@ -426,9 +456,11 @@ metadata:
 
 ---
 
-### 七、EKS 架构与生产运维
+<a id="s08"></a>
 
-#### 7.1 EKS 架构总览
+## 08 · EKS 架构与生产运维
+
+### EKS 架构总览
 
 ```text
 AWS 托管（用户无需管理）：         用户管理：
@@ -448,7 +480,7 @@ AWS 托管（用户无需管理）：         用户管理：
 | Self-managed Node | 自己管理 ASG/AMI/kubelet | 需要自定义 AMI 或特殊内核 |
 | Fargate | 无节点，按 Pod 运行 | 低频 batch job、安全隔离 |
 
-#### 7.2 VPC CNI — EKS 网络模型
+### VPC CNI — EKS 网络模型
 
 EKS 默认使用 **VPC CNI**，Pod 直接获得 VPC subnet IP。
 
@@ -471,7 +503,7 @@ Node ENI secondary IPs: 10.0.11.10, 10.0.11.11, 10.0.11.12 → 分配给 Pod
 2. **Secondary CIDR**：给 VPC 加 100.64.0.0/16 等 RFC6598 地址段
 3. **自定义网络模式**：Pod 用独立 subnet（`AWS_VPC_K8S_CNI_CUSTOM_NETWORK_CFG=true`）
 
-#### 7.3 EKS 安全加固
+### EKS 安全加固
 
 **aws-auth ConfigMap — K8s RBAC 与 AWS IAM 映射**：
 
@@ -533,7 +565,7 @@ spec:
       ports: [{ port: 8080, protocol: TCP }]
 ```
 
-#### 7.4 CloudWatch vs Prometheus 分工
+### CloudWatch vs Prometheus 分工
 
 | 系统 | 更适合什么 | 短板 |
 |------|-----------|------|
@@ -549,7 +581,7 @@ spec:
   可视化 → Grafana (AMG 或自建)
 ```
 
-#### 7.5 EKS 成本优化 —— Spot / Karpenter / Right-sizing
+### EKS 成本优化 —— Spot / Karpenter / Right-sizing
 
 **Karpenter vs Cluster Autoscaler**：
 
@@ -651,7 +683,7 @@ spec:
 
 ---
 
-#### 7.6 多云对比 —— EKS vs GKE vs AKS
+### 多云对比 —— EKS vs GKE vs AKS
 
 | 维度 | EKS (AWS) | GKE (Google) | AKS (Azure) |
 |------|-----------|--------------|-------------|
@@ -680,29 +712,35 @@ spec:
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```text
 AWS 核心服务与 EKS 深度
 ├── VPC 网络
-│   ├── 基础：CIDR / Subnet / IGW / NAT / Route Table  → [[网络基础]]
-│   ├── 高级：Peering / TGW / Endpoint / PrivateLink    → [[VPC高级组网]]
-│   ├── 安全：Security Group / NACL                     → [[安全治理与合规]]
-│   └── 混合云：Direct Connect / Site-to-Site VPN       → [[混合云架构]]
+│   ├── 基础：CIDR / Subnet / IGW / NAT / Route Table  → 网络基础
+│   ├── 高级：Peering / TGW / Endpoint / PrivateLink    → VPC高级组网
+│   ├── 安全：Security Group / NACL                     → 安全治理与合规
+│   └── 混合云：Direct Connect / Site-to-Site VPN       → 混合云架构
 ├── IAM 权限体系
-│   ├── 基础：User / Group / Role / Policy              → [[IAM最佳实践]]
-│   ├── 高级：SCP / Permission Boundary / OIDC          → [[安全治理与合规]]
-│   └── 跨账户：AssumeRole / ExternalId                 → [[多账户架构]]
+│   ├── 基础：User / Group / Role / Policy              → IAM最佳实践
+│   ├── 高级：SCP / Permission Boundary / OIDC          → 安全治理与合规
+│   └── 跨账户：AssumeRole / ExternalId                 → 多账户架构
 ├── EKS 生产运维
-│   ├── 网络：VPC CNI / Prefix Delegation               → [[CNI底层原理]]
-│   ├── 安全：IRSA / Pod Identity / RBAC / PSS          → [[Kubernetes安全加固]]
-│   ├── 入口：ALB / NLB / Ingress                       → [[Ingress与CNI]]
-│   ├── 扩缩容：Karpenter / Spot / VPA                  → [[成本优化与资源管理]]
-│   └── 可观测：CloudWatch / Prometheus / Grafana        → [[可观测性体系]]
+│   ├── 网络：VPC CNI / Prefix Delegation               → CNI底层原理
+│   ├── 安全：IRSA / Pod Identity / RBAC / PSS          → Kubernetes安全加固
+│   ├── 入口：ALB / NLB / Ingress                       → Ingress与CNI
+│   ├── 扩缩容：Karpenter / Spot / VPA                  → 成本优化与资源管理
+│   └── 可观测：CloudWatch / Prometheus / Grafana        → 可观测性体系
 ├── 存储
-│   ├── S3：Bucket Policy / Lifecycle / 加密             → [[存储与数据管理]]
-│   └── EBS/EFS CSI Driver                              → [[Kubernetes存储]]
+│   ├── S3：Bucket Policy / Lifecycle / 加密             → 存储与数据管理
+│   └── EBS/EFS CSI Driver                              → Kubernetes存储
 └── 多云对比
-    ├── EKS vs GKE vs AKS                               → [[多云Kubernetes对比]]
-    └── 选型决策框架                                      → [[架构决策记录]]
+    ├── EKS vs GKE vs AKS                               → 多云Kubernetes对比
+    └── 选型决策框架                                      → 架构决策记录
 ```
+
+---
+
+[← 上一篇 · Bash 与 Python 运维脚本](DevOps脚本自动化实战.md) · [本单元目录](../../CATALOG.md#unit-12) · [下一篇 · Terraform 状态与多环境管理 →](Terraform与IaC工程化.md)

@@ -1,12 +1,26 @@
-## Day 05 - Self-RAG 与 CRAG 自纠正检索
+# Self-RAG 与 CRAG 检索纠错
 
-> **关键词**: Self-RAG, CRAG, Corrective RAG, Adaptive RAG, Reflection Token, 检索质量自评估
-> **前置知识**: Day01-04 RAG pipeline、向量检索、重排序、LLM 判断能力
-> **学习目标**: 理解自纠正 RAG 机制原理，掌握 CRAG 与 Adaptive RAG 的实现方法
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [23 RAG 检索与评估](../../CATALOG.md#unit-23) · 第 05 课
 
----
+> **学习目标**　怎样判断检索结果不足并触发补充查询？
 
-### 1. 问题的提出 —— 当检索失败时
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 问题的提出 —— 当检索失败时](#s01)
+- [02 · Self-RAG (ICLR 2024)](#s02)
+- [03 · CRAG (Corrective RAG)](#s03)
+- [04 · Adaptive RAG](#s04)
+- [05 · 三种方法对比](#s05)
+- [06 · LangGraph 实现 CRAG 流程](#s06)
+- [07 · 2025-2026 前沿趋势](#s07)
+- [08 · 知识地图总结](#s08)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 问题的提出 —— 当检索失败时
 
 标准 RAG 的致命假设：**检索到的文档总是相关的**。然而现实中：
 
@@ -31,9 +45,11 @@
 
 ---
 
-### 2. Self-RAG (ICLR 2024)
+<a id="s02"></a>
 
-#### 2.1 核心思想
+## 02 · Self-RAG (ICLR 2024)
+
+### 核心思想
 
 Self-RAG 的创新在于让 LLM 学会生成**反思标记 (Reflection Tokens)**，在生成过程中自我评估：
 
@@ -43,7 +59,7 @@ Self-RAG:      Query → [需要检索吗?] → [检索结果相关吗?]
                      → [生成内容有依据吗?] → [回答有用吗?]
 ```
 
-#### 2.2 四种反思标记
+### 四种反思标记
 
 | 反思标记 | 触发时机 | 判断内容 | 取值 |
 |---------|---------|---------|------|
@@ -52,7 +68,7 @@ Self-RAG:      Query → [需要检索吗?] → [检索结果相关吗?]
 | `[IsSupportive]` | 生成后 | 生成的内容是否有检索文档支撑 | Fully / Partially / No |
 | `[IsUseful]` | 最终输出前 | 整体回答是否对用户有用 | 5 / 4 / 3 / 2 / 1 |
 
-#### 2.3 Self-RAG 完整流程
+### Self-RAG 完整流程
 
 ```
 用户查询: "Transformer的自注意力机制如何工作？"
@@ -97,7 +113,7 @@ Self-RAG:      Query → [需要检索吗?] → [检索结果相关吗?]
 └─────────────────────────────┘
 ```
 
-#### 2.4 简化版 Self-RAG 实现
+### 简化版 Self-RAG 实现
 
 ```python
 """简化版 Self-RAG: 用 LLM 模拟反思标记"""
@@ -190,9 +206,11 @@ def generate_with_context(query: str, docs: list, strict: bool = False) -> str:
 
 ---
 
-### 3. CRAG (Corrective RAG)
+<a id="s03"></a>
 
-#### 3.1 核心思想
+## 03 · CRAG (Corrective RAG)
+
+### 核心思想
 
 CRAG 的核心是对检索质量进行**三分类判断**，然后采取不同的纠正策略：
 
@@ -210,7 +228,7 @@ CRAG 的核心是对检索质量进行**三分类判断**，然后采取不同�
                          LLM 生成回答
 ```
 
-#### 3.2 三种策略详解
+### 三种策略详解
 
 | 判断结果 | 条件 | 处理策略 |
 |---------|------|---------|
@@ -218,13 +236,13 @@ CRAG 的核心是对检索质量进行**三分类判断**，然后采取不同�
 | **Incorrect** | 所有文档都不相关 (置信度<0.3) | 丢弃检索结果，转向 Web 搜索获取信息 |
 | **Ambiguous** | 部分相关 (0.3≤置信度≤0.7) | 结合知识精炼的文档 + Web 搜索补充信息 |
 
-#### 3.3 知识精炼 (Knowledge Refinement)
+### 知识精炼 (Knowledge Refinement)
 
 > 对检索到的文档进行精炼：针对查询过滤无关句子，只保留与问题直接相关的关键信息。
 > 例如查询"Python在机器学习中的应用"时，从一段混合了历史/Web开发/ML内容的文档中，
 > 只提取"Python在ML领域应用广泛，TensorFlow和PyTorch是主要框架"。
 
-#### 3.4 CRAG 完整实现
+### CRAG 完整实现
 
 ```python
 """CRAG (Corrective RAG) 完整实现"""
@@ -344,9 +362,11 @@ class CRAGPipeline:
 
 ---
 
-### 4. Adaptive RAG
+<a id="s04"></a>
 
-#### 4.1 核心思想 —— 查询复杂度路由
+## 04 · Adaptive RAG
+
+### 核心思想 —— 查询复杂度路由
 
 ```
 用户查询 → 复杂度分类器
@@ -359,7 +379,7 @@ class CRAGPipeline:
             是什么？"     机制复杂度"
 ```
 
-#### 4.2 实现代码
+### 实现代码
 
 ```python
 """Adaptive RAG: 根据查询复杂度自适应选择策略"""
@@ -421,7 +441,9 @@ class AdaptiveRAG:
 
 ---
 
-### 5. 三种方法对比
+<a id="s05"></a>
+
+## 05 · 三种方法对比
 
 | 维度 | Self-RAG | CRAG | Adaptive RAG |
 |------|---------|------|-------------|
@@ -435,7 +457,9 @@ class AdaptiveRAG:
 
 ---
 
-### 6. LangGraph 实现 CRAG 流程
+<a id="s06"></a>
+
+## 06 · LangGraph 实现 CRAG 流程
 
 ```python
 """使用 LangGraph 实现 CRAG 状态机 (核心结构)"""
@@ -480,7 +504,9 @@ result = app.invoke({"query": "什么是量子纠缠？"})
 
 ---
 
-### 7. 2025-2026 前沿趋势
+<a id="s07"></a>
+
+## 07 · 2025-2026 前沿趋势
 
 | 方向 | 说明 | 代表工作 |
 |------|------|---------|
@@ -491,10 +517,12 @@ result = app.invoke({"query": "什么是量子纠缠？"})
 
 ---
 
-### 9. 知识地图总结
+<a id="s08"></a>
+
+## 08 · 知识地图总结
 
 ```
-Day 05 知识地图
+23.05 知识地图
 │
 ├── 问题: 检索失败 → 幻觉
 │   └── 需要自评估和纠正机制
@@ -520,4 +548,4 @@ Day 05 知识地图
 
 ---
 
-> **下一讲预告**: Day 06 将进入 GraphRAG 知识图谱增强，学习如何用知识图谱解决多跳推理和全局摘要问题。
+[← 上一篇 · 检索重排与查询优化](Day04-Reranking与高级检索策略.md) · [本单元目录](../../CATALOG.md#unit-23) · [下一篇 · GraphRAG 与多跳检索 →](Day06-GraphRAG知识图谱增强.md)

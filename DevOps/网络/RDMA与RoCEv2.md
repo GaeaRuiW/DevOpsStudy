@@ -1,14 +1,34 @@
-# RDMA 与 RoCEv2 —— 绕过内核的零拷贝网络
+# RDMA 与 RoCEv2 网络
 
-> **DevOps 核心知识点**：为什么 AI 分布式训练需要 RDMA？TCP/IP 协议栈的瓶颈在哪？InfiniBand 和 RoCEv2 有什么区别？GPUDirect RDMA 是怎么让 GPU 直接收发网络数据的？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [04 网络协议与流量转发](../../CATALOG.md#unit-04) · 第 08 课
+
+> **学习目标**　多机训练时，RDMA 怎样减少数据路径中的 CPU 参与？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · TCP/IP 的性能天花板](#s01)
+- [02 · RDMA 核心原理](#s02)
+- [03 · RDMA 三大传输层](#s03)
+- [04 · GPUDirect RDMA —— GPU 直连网络](#s04)
+- [05 · AI 算力集群网络架构](#s05)
+- [06 · K8s 中使用 RDMA](#s06)
+- [07 · RDMA 运维与排障速查](#s07)
+- [08 · 延伸阅读与关联](#s08)
+
+</details>
+
+> **思考题**　为什么 AI 分布式训练需要 RDMA？TCP/IP 协议栈的瓶颈在哪？InfiniBand 和 RoCEv2 有什么区别？GPUDirect RDMA 是怎么让 GPU 直接收发网络数据的？
 >
-> **关联主题**：RDMA 是 AI 算力集群的网络底座，与 [[CNI底层原理|CNI 选型]]、[[Ingress 与 CNI|K8s 网络架构]] 互补。在 K8s 中通过 [[Device Plugin]] 暴露 RDMA 设备给 Pod。与 [[IO模型]] 中的异步 IO 思想一脉相承，可结合 [[eBPF]] 进行 RDMA 流量观测。
+> **延伸阅读**　RDMA 是 AI 算力集群的网络底座，与 [CNI 选型](CNI底层原理.md)、[K8s 网络架构](../kubernetes/Ingress%20与%20CNI.md) 互补。在 K8s 中通过 [Device Plugin](../kubernetes/Device%20Plugin.md) 暴露 RDMA 设备给 Pod。与 [IO模型](../操作系统/IO模型.md) 中的异步 IO 思想一脉相承，可结合 [eBPF](../操作系统/eBPF.md) 进行 RDMA 流量观测。
 
 ---
 
-## 一、TCP/IP 的性能天花板
+<a id="s01"></a>
 
-### 1.1 传统网络数据路径
+## 01 · TCP/IP 的性能天花板
+
+### 传统网络数据路径
 
 一个普通的 `send()` 调用，数据要走过以下所有环节：
 
@@ -20,13 +40,13 @@ App Buffer → syscall → Kernel TCP/IP Stack → Socket Buffer → NIC Driver 
 
 | 环节 | 开销来源 | 说明 |
 |------|---------|------|
-| **系统调用** | 用户态 ↔ 内核态上下文切换 | 每次 `send()`/`recv()` 都要陷入内核，详见 [[用户态内核态]] |
-| **协议栈处理** | 校验和计算、分段/重组、拥塞控制 | TCP 的可靠性代价，详见 [[滑动窗口与拥塞控制]] |
+| **系统调用** | 用户态 ↔ 内核态上下文切换 | 每次 `send()`/`recv()` 都要陷入内核，详见 [用户态内核态](../操作系统/用户态内核态.md) |
+| **协议栈处理** | 校验和计算、分段/重组、拥塞控制 | TCP 的可靠性代价，详见 [滑动窗口与拥塞控制](滑动窗口与拥塞控制.md) |
 | **内存拷贝** | 用户态 buffer → 内核 socket buffer → DMA buffer | 至少 **2-3 次**内存拷贝，带宽被内存总线瓶颈限制 |
 | **中断处理** | 每个包触发硬中断 + 软中断 | 高吞吐场景下 CPU 被中断风暴淹没 |
 | **锁竞争** | 内核协议栈的全局/per-socket 锁 | 多核场景下锁竞争成为热点 |
 
-### 1.2 数据路径 Mermaid 图
+### 数据路径 Mermaid 图
 
 ```mermaid
 graph TD
@@ -50,7 +70,7 @@ graph TD
 
 > **橙色部分**全都是瓶颈：内核参与的每一层都在消耗 CPU 和增加延迟。
 
-### 1.3 性能数据对比
+### 性能数据对比
 
 | 指标 | TCP/IP | RDMA | 差距 |
 |------|--------|------|------|
@@ -59,24 +79,25 @@ graph TD
 | **CPU 占用** | 高（每 GB 数据消耗 ~1 core） | 近零 | 释放 CPU 给计算任务 |
 | **内存拷贝次数** | 2-3 次 | **0 次** | 零拷贝 |
 
-
 ---
 
-## 二、RDMA 核心原理
+<a id="s02"></a>
 
-### 2.1 一句话定义
+## 02 · RDMA 核心原理
+
+### 一句话定义
 
 **RDMA = Remote Direct Memory Access**：远端机器的网卡（RNIC）可以**直接读写本机应用内存**，完全绕过 CPU 和内核。
 
-### 2.2 三大核心特性
+### 三大核心特性
 
 | 特性 | 英文 | 含义 | 效果 |
 |------|------|------|------|
 | **零拷贝** | Zero-Copy | 数据从 NIC 直接 DMA 到应用注册的内存区域，不经过任何内核 buffer | 消除 2-3 次内存拷贝 |
-| **内核旁路** | Kernel Bypass | 用户态应用通过 `verbs API` 直接向 RNIC 下发指令，无需 syscall | 消除上下文切换开销，参见 [[用户态内核态]] |
+| **内核旁路** | Kernel Bypass | 用户态应用通过 `verbs API` 直接向 RNIC 下发指令，无需 syscall | 消除上下文切换开销，参见 [用户态内核态](../操作系统/用户态内核态.md) |
 | **CPU 卸载** | CPU Offload | 传输协议（可靠传输、重传、流控）全部在 RNIC 硬件上完成 | CPU 完全解放给计算任务 |
 
-### 2.3 RDMA 数据路径
+### RDMA 数据路径
 
 ```mermaid
 graph LR
@@ -98,7 +119,7 @@ graph LR
 
 > **关键点**：整条路径中**没有内核参与**。应用通过 `libibverbs` 在用户态直接操作 RNIC 的硬件队列。
 
-### 2.4 RDMA 操作类型
+### RDMA 操作类型
 
 | 操作 | 类型 | 说明 | 是否需要远端 CPU |
 |------|------|------|-----------------|
@@ -108,7 +129,7 @@ graph LR
 
 > 单边操作（READ/WRITE）是 RDMA 最强大的能力：远端机器的 CPU 完全不参与，RNIC 硬件自己完成内存读写。
 
-### 2.5 关键概念速查
+### 关键概念速查
 
 | 概念 | 说明 |
 |------|------|
@@ -120,9 +141,11 @@ graph LR
 
 ---
 
-## 三、RDMA 三大传输层
+<a id="s03"></a>
 
-### 3.1 InfiniBand (IB)
+## 03 · RDMA 三大传输层
+
+### InfiniBand (IB)
 
 - **专用网络生态**：需要专用 HCA 网卡 + IB 交换机（Mellanox/NVIDIA），**非以太网**
 - **性能最强**：100 / 200 / 400 Gbps 线速，延迟 < 1μs
@@ -130,7 +153,7 @@ graph LR
 - **缺点**：成本极高，需要独立组网，运维团队需要 IB 专业知识
 - **场景**：超算中心、大型 AI 训练集群（如 NVIDIA DGX SuperPOD）
 
-### 3.2 RoCE v2 (RDMA over Converged Ethernet)
+### RoCE v2 (RDMA over Converged Ethernet)
 
 在**普通以太网**上实现 RDMA，通过 UDP 封装 IB 传输层报文。
 
@@ -161,14 +184,14 @@ RoCEv2 的最大运维挑战是**以太网天生是有损的**，需要额外配
 
 > **运维坑**：PFC 配置不当会导致 **PFC Storm**（死锁），整个网络瘫痪。生产环境需要配合 DCBX 协议自动协商。
 
-### 3.3 iWARP (Internet Wide Area RDMA Protocol)
+### iWARP (Internet Wide Area RDMA Protocol)
 
 - RDMA over **TCP**，兼容性最好（能穿越任何 TCP/IP 网络）
 - 但继承了 TCP 的所有缺点：高延迟、低吞吐、CPU 消耗高
 - 几乎被行业淘汰，Chelsio 是主要厂商
 - **了解即可**
 
-### 3.4 三种传输层对比
+### 三种传输层对比
 
 | 维度 | InfiniBand | RoCE v2 | iWARP |
 |------|-----------|---------|-------|
@@ -181,12 +204,13 @@ RoCEv2 的最大运维挑战是**以太网天生是有损的**，需要额外配
 | **三层路由** | 不支持（二层） | **支持**（UDP/IP 封装） | 支持（TCP/IP） |
 | **适用场景** | 超算 / 顶级 AI 集群 | **AI 训练集群（主流）** | 遗留场景 |
 
-
 ---
 
-## 四、GPUDirect RDMA —— GPU 直连网络
+<a id="s04"></a>
 
-### 4.1 问题：传统 GPU 通信路径
+## 04 · GPUDirect RDMA —— GPU 直连网络
+
+### 问题：传统 GPU 通信路径
 
 没有 GPUDirect 时，GPU 间的网络通信要这样走：
 
@@ -196,7 +220,7 @@ GPU Memory → PCIe → CPU Memory（拷贝 1）→ TCP/IP Stack → NIC（拷�
 
 **两次 PCIe 穿越 + CPU 内存中转**，CPU 成为瓶颈。
 
-### 4.2 GPUDirect RDMA 路径
+### GPUDirect RDMA 路径
 
 ```
 GPU Memory → PCIe → NIC (RDMA)  →  Wire
@@ -204,7 +228,7 @@ GPU Memory → PCIe → NIC (RDMA)  →  Wire
 
 **GPU 显存直接通过 PCIe 和 RNIC 通信，CPU 完全不参与数据搬运。**
 
-### 4.3 路径对比 Mermaid 图
+### 路径对比 Mermaid 图
 
 ```mermaid
 graph TD
@@ -228,7 +252,7 @@ graph TD
     style W2 fill:#9E9E9E,color:#fff
 ```
 
-### 4.4 NVIDIA NCCL 与 GPUDirect
+### NVIDIA NCCL 与 GPUDirect
 
 **NCCL (NVIDIA Collective Communications Library)** 是 NVIDIA 官方的集合通信库：
 
@@ -254,7 +278,7 @@ graph LR
     style GPU3 fill:#76B900,color:#fff
 ```
 
-### 4.5 对 AI 分布式训练的意义
+### 对 AI 分布式训练的意义
 
 以一个 **万卡 (10,000 GPU) 训练集群**为例：
 
@@ -269,9 +293,11 @@ graph LR
 
 ---
 
-## 五、AI 算力集群网络架构
+<a id="s05"></a>
 
-### 5.1 典型 Spine-Leaf 拓扑
+## 05 · AI 算力集群网络架构
+
+### 典型 Spine-Leaf 拓扑
 
 ```mermaid
 graph TD
@@ -304,7 +330,7 @@ graph TD
 
 > **设计原则**：任意两个 GPU 节点之间的跳数相同（Clos 网络），保证通信延迟一致性。支撑 ECMP 负载均衡。
 
-### 5.2 多网络平面分离
+### 多网络平面分离
 
 生产 AI 集群通常有 **3 个独立网络平面**：
 
@@ -312,11 +338,11 @@ graph TD
 |----------|------|------|---------|------|
 | **计算网络** | GPU 间梯度同步 (AllReduce) | RDMA (IB / RoCEv2) | 400 Gbps | GPUDirect，延迟敏感 |
 | **存储网络** | 模型 checkpoint / 数据集加载 | RDMA / NFS over RDMA | 100 Gbps | 大吞吐，可容忍稍高延迟 |
-| **管理网络** | K8s 控制面 + Pod 间通信 | TCP/IP (Calico/Cilium CNI) | 25 Gbps | 详见 [[CNI底层原理]]，可用 [[eBPF]] 加速 |
+| **管理网络** | K8s 控制面 + Pod 间通信 | TCP/IP (Calico/Cilium CNI) | 25 Gbps | 详见 [CNI底层原理](CNI底层原理.md)，可用 [eBPF](../操作系统/eBPF.md) 加速 |
 
 > **关键架构思想**：计算和管理网络**物理隔离**。RDMA 走专用 NIC 和交换机，K8s CNI 走普通以太网 NIC。不要让 Pod 的管理流量干扰 GPU 通信。
 
-### 5.3 节点内部互联
+### 节点内部互联
 
 单个 GPU 节点（如 DGX H100）内部：
 
@@ -349,9 +375,11 @@ graph TD
 
 ---
 
-## 六、K8s 中使用 RDMA
+<a id="s06"></a>
 
-### 6.1 架构概览
+## 06 · K8s 中使用 RDMA
+
+### 架构概览
 
 在 Kubernetes 集群中暴露 RDMA 设备给 AI 训练 Pod：
 
@@ -371,9 +399,9 @@ graph TD
     style CNI fill:#9C27B0,color:#fff
 ```
 
-### 6.2 Device Plugin 机制
+### Device Plugin 机制
 
-通过 [[Device Plugin]] 框架将 RDMA 资源注册到 K8s：
+通过 [Device Plugin](../kubernetes/Device%20Plugin.md) 框架将 RDMA 资源注册到 K8s：
 
 ```yaml
 # RDMA Device Plugin DaemonSet (简化)
@@ -405,7 +433,7 @@ spec:
           name: rdma-devices
 ```
 
-### 6.3 Pod 中请求 RDMA 资源
+### Pod 中请求 RDMA 资源
 
 ```yaml
 apiVersion: v1
@@ -429,13 +457,13 @@ spec:
       value: "mlx5"               # 指定 HCA 设备
 ```
 
-### 6.4 CNI 与 RDMA 的关系
+### CNI 与 RDMA 的关系
 
 | 维度 | CNI (管理网络) | RDMA (计算网络) |
 |------|---------------|----------------|
 | **职责** | Pod IP 分配、路由、网络策略 | GPU 间高速数据传输 |
 | **协议** | TCP/IP | IB / RoCEv2 |
-| **K8s 集成方式** | CNI Plugin (Calico/Cilium) | [[Device Plugin]] |
+| **K8s 集成方式** | CNI Plugin (Calico/Cilium) | [Device Plugin](../kubernetes/Device%20Plugin.md) |
 | **流量类型** | API 调用、健康检查、日志 | 梯度同步、参数广播 |
 | **网络平面** | 共享以太网 | 专用 RDMA 网络 |
 
@@ -443,9 +471,11 @@ spec:
 
 ---
 
-## 七、RDMA 运维与排障速查
+<a id="s07"></a>
 
-### 7.1 常用诊断命令
+## 07 · RDMA 运维与排障速查
+
+### 常用诊断命令
 
 ```bash
 # 查看 RDMA 设备
@@ -472,7 +502,7 @@ export NCCL_DEBUG=INFO          # 开启 NCCL 详细日志
 export NCCL_DEBUG_SUBSYS=NET    # 只看网络子系统
 ```
 
-### 7.2 常见问题排查
+### 常见问题排查
 
 | 现象 | 可能原因 | 排查方法 |
 |------|---------|---------|
@@ -483,15 +513,21 @@ export NCCL_DEBUG_SUBSYS=NET    # 只看网络子系统
 
 ---
 
-## 延伸阅读与关联
+<a id="s08"></a>
+
+## 08 · 延伸阅读与关联
 
 | 主题 | 链接 | 关系 |
 |------|------|------|
-| 用户态与内核态 | [[用户态内核态]] | RDMA Kernel Bypass 的理论基础 |
-| TCP 拥塞控制 | [[滑动窗口与拥塞控制]] | 理解为什么 TCP 慢 |
-| K8s 网络架构 | [[Ingress 与 CNI]] | RDMA 集群中的管理网络 |
-| CNI 底层原理 | [[CNI底层原理]] | 管理面网络选型 |
-| Device Plugin | [[Device Plugin]] | K8s 暴露 RDMA 设备的机制 |
-| 千卡训练调度 | [[千卡AI训练集群调度]] | RDMA 网络拓扑感知调度与 GPUDirect |
-| IO 模型 | [[IO模型]] | RDMA 的异步 IO 思想 |
-| eBPF | [[eBPF]] | 可用于 RDMA 流量监控和诊断 |
+| 用户态与内核态 | [用户态内核态](../操作系统/用户态内核态.md) | RDMA Kernel Bypass 的理论基础 |
+| TCP 拥塞控制 | [滑动窗口与拥塞控制](滑动窗口与拥塞控制.md) | 理解为什么 TCP 慢 |
+| K8s 网络架构 | [Ingress 与 CNI](../kubernetes/Ingress%20与%20CNI.md) | RDMA 集群中的管理网络 |
+| CNI 底层原理 | [CNI底层原理](CNI底层原理.md) | 管理面网络选型 |
+| Device Plugin | [Device Plugin](../kubernetes/Device%20Plugin.md) | K8s 暴露 RDMA 设备的机制 |
+| 千卡训练调度 | [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md) | RDMA 网络拓扑感知调度与 GPUDirect |
+| IO 模型 | [IO模型](../操作系统/IO模型.md) | RDMA 的异步 IO 思想 |
+| eBPF | [eBPF](../操作系统/eBPF.md) | 可用于 RDMA 流量监控和诊断 |
+
+---
+
+[← 上一篇 · LVS 四层转发与 Nginx 七层代理](LVS与Nginx.md) · [本单元目录](../../CATALOG.md#unit-04) · [下一篇 · Linux Namespace 与资源隔离 →](../操作系统/Namespace.md)

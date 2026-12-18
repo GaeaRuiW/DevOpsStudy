@@ -1,14 +1,30 @@
-## 推理引擎部署实战 —— 从模型下载到服务上线
+# 推理引擎部署与参数配置
 
-> **关键词**：vLLM 部署 / SGLang 部署 / TensorRT-LLM / 参数调优方法论 / 模型选型 / Chat Template / Smoke Test
-> **前置知识**：Week 1-2 全部内容
-> **和部署的关系**：这就是你的日常工作（整体架构详见 [[大模型推理平台]]）。把前两周学的原理转化为具体的部署操作和参数决策。
+[首页](../README.md) / [课程目录](../CATALOG.md) / [21 推理服务部署与运维](../CATALOG.md#unit-21) · 第 01 课
 
----
+> **学习目标**　从模型下载到第一次请求，怎样逐步验证部署？
 
-## 一、从原理到实战
+<details>
+<summary>本篇目录 · 10 节</summary>
 
-Week 1-2 我们建立了完整理解：
+- [01 · 从原理到实战](#s01)
+- [02 · 模型选型与获取](#s02)
+- [03 · vLLM 部署全流程](#s03)
+- [04 · SGLang 部署全流程](#s04)
+- [05 · TensorRT-LLM 部署概述](#s05)
+- [06 · 参数调优方法论](#s06)
+- [07 · Smoke Test 清单](#s07)
+- [08 · 常见部署问题速查](#s08)
+- [09 · 生产部署 Checklist](#s09)
+- [10 · 本章小结](#s10)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 从原理到实战
+
+先回顾推理引擎的关键机制：
 
     Transformer 架构 --> KV Cache 机制 --> PagedAttention 内存管理
          |                  |                      |
@@ -32,15 +48,16 @@ Week 1-2 我们建立了完整理解：
     健康检查 + 监控                 Smoke Test + Prometheus
     压测 + 调优                     基准测试 + 参数调优
 
-你已有的 K8s/容器（[[容器运行时]]）经验会大幅加速这部分。推理服务部署和你部署过的有状态服务
+你已有的 K8s/容器（[容器运行时](../DevOps/容器/容器运行时.md)）经验会大幅加速这部分。推理服务部署和你部署过的有状态服务
 没有根本区别——只是多了 GPU 资源管理和推理特有的参数。
-
 
 ---
 
-## 二、模型选型与获取
+<a id="s02"></a>
 
-### 2.1 选型五维度
+## 02 · 模型选型与获取
+
+### 选型五维度
 
     业务需求
       |
@@ -50,7 +67,7 @@ Week 1-2 我们建立了完整理解：
       +-- 4. 语言需求：中文(Qwen/GLM/DeepSeek) / 英文(Llama/Mistral) / 多语言(Qwen)
       +-- 5. 许可证：Apache 2.0/MIT 最宽松，注意 Llama License 限制
 
-### 2.2 主流模型速查
+### 主流模型速查
 
     模型系列          参数规模          特点                          许可证
     ─────────────────────────────────────────────────────────────────────────────
@@ -63,7 +80,7 @@ Week 1-2 我们建立了完整理解：
 起步推荐：Qwen-2.5-7B-Instruct（中英文都行，单卡能跑，Apache 2.0 可商用）。
 带 "-Instruct" 或 "-Chat" 后缀的是对话微调版本，部署对话服务时选这种。
 
-### 2.3 模型下载方法
+### 模型下载方法
 
     # 方法一：HuggingFace CLI（国际通用）
     pip install huggingface_hub
@@ -85,7 +102,7 @@ Week 1-2 我们建立了完整理解：
     # 重要：验证文件完整性
     sha256sum /data/models/Qwen2.5-7B-Instruct/*.safetensors
 
-### 2.4 模型目录结构
+### 模型目录结构
 
     Qwen2.5-7B-Instruct/
     +-- config.json               <-- 模型架构配置（层数、维度、注意力头数）
@@ -101,12 +118,13 @@ Week 1-2 我们建立了完整理解：
 
 关键：config.json 缺失则无法加载；任何一个 safetensors 分片缺失都会失败。
 
-
 ---
 
-## 三、vLLM 部署全流程
+<a id="s03"></a>
 
-### 3.1 安装
+## 03 · vLLM 部署全流程
+
+### 安装
 
     # pip 安装（开发测试）- 需要 Python 3.9+, CUDA 12.1+, GPU >= V100
     pip install vllm
@@ -114,7 +132,7 @@ Week 1-2 我们建立了完整理解：
     # Docker（生产推荐）- 官方镜像包含所有依赖
     docker pull vllm/vllm-openai:latest
 
-### 3.2 基本启动
+### 基本启动
 
     # 最简启动
     python -m vllm.entrypoints.openai.api_server \
@@ -157,7 +175,7 @@ Week 1-2 我们建立了完整理解：
              "stream":true}'
     # 应看到逐个 SSE 事件返回
 
-### 3.3 完整参数参考
+### 完整参数参考
 
 #### 模型配置
 
@@ -166,39 +184,39 @@ Week 1-2 我们建立了完整理解：
     --model                  必填        模型路径或 HuggingFace 名称
     --tokenizer              同 model    自定义分词器路径（通常不需要单独设置）
     --dtype                  auto        权重精度：float16 / bfloat16 / auto
-                                         A100/H100 推荐 bfloat16  [Day7]
-    --quantization           None        量化方式：awq / gptq / fp8 / None  [Day7]
-    --max-model-len          模型最大值  最大上下文长度，设小可大幅减少 KV Cache  [Day5]
+                                         A100/H100 推荐 bfloat16
+    --quantization           None        量化方式：awq / gptq / fp8 / None
+    --max-model-len          模型最大值  最大上下文长度，设小可大幅减少 KV Cache
     --trust-remote-code      false       信任模型自定义代码（ChatGLM 需要开启）
 
 #### 资源管理
 
     参数                       默认值    说明
     ──────────────────────────────────────────────────────────────────────────
-    --tensor-parallel-size     1         张量并行度，跨 GPU 拆分模型  [Day9]
+    --tensor-parallel-size     1         张量并行度，跨 GPU 拆分模型
       (简写 --tp)                        例: 70B 模型用 4 张 A100 设为 4
-    --pipeline-parallel-size   1         流水线并行度，多机部署时使用  [Day9]
+    --pipeline-parallel-size   1         流水线并行度，多机部署时使用
       (简写 --pp)
     --gpu-memory-utilization   0.9       GPU 显存使用比例 (0.0-1.0)
                                          剩余留给 CUDA 运行时开销
     --kv-cache-dtype           auto      KV Cache 精度：auto / fp8
-                                         fp8 可使容量翻倍  [Day5]
+                                         fp8 可使容量翻倍
     --swap-space               4         CPU 交换空间 (GB)，类似 OS swap
 
 #### 调度与批处理
 
     参数                        默认值    说明
     ──────────────────────────────────────────────────────────────────────────
-    --max-num-seqs              256       最大并发序列数（控制吞吐 vs 延迟的核心）[Day4]
+    --max-num-seqs              256       最大并发序列数（控制吞吐 vs 延迟的核心）
     --max-num-batched-tokens    自动      每次迭代最大 token 数（通常不需手动设）
-    --enable-chunked-prefill    false     分块预填充，避免长 Prefill 阻塞 Decode  [Day4]
-    --enable-prefix-caching     false     前缀缓存，适合相同系统提示词  [Day10]
+    --enable-chunked-prefill    false     分块预填充，避免长 Prefill 阻塞 Decode
+    --enable-prefix-caching     false     前缀缓存，适合相同系统提示词
 
 #### 性能优化
 
     参数                        默认值    说明
     ──────────────────────────────────────────────────────────────────────────
-    --speculative-model         None      投机解码草稿模型路径  [Day8]
+    --speculative-model         None      投机解码草稿模型路径
     --num-speculative-tokens    5         每次草稿 token 数（通常 3-7）
     --enforce-eager             false     禁用 CUDA Graph（仅调试用）
 
@@ -212,7 +230,7 @@ Week 1-2 我们建立了完整理解：
     --served-model-name      同 model      API 暴露的模型名称
     --chat-template          自动检测      Jinja2 聊天模板（下节详述）
 
-### 3.4 Chat Template 说明
+### Chat Template 说明
 
 Chat Template 把 JSON 格式的 messages 转换成模型期望的 token 序列：
 
@@ -256,12 +274,13 @@ Chat Template 配错会导致：
 
 验证模板是否正确的最简单方法：发一个请求，看输出是否正常、连贯、符合预期。
 
-
 ---
 
-## 四、SGLang 部署全流程
+<a id="s04"></a>
 
-### 4.1 安装与启动
+## 04 · SGLang 部署全流程
+
+### 安装与启动
 
     # pip 安装
     pip install sglang[all]
@@ -284,7 +303,7 @@ Chat Template 配错会导致：
 
 API 兼容 OpenAI 格式，验证方式和 vLLM 完全一样（curl /v1/models 等）。
 
-### 4.2 与 vLLM 的关键差异
+### 与 vLLM 的关键差异
 
     对比维度              vLLM                          SGLang
     ────────────────────────────────────────────────────────────────────
@@ -295,17 +314,18 @@ API 兼容 OpenAI 格式，验证方式和 vLLM 完全一样（curl /v1/models �
     社区生态             更大更成熟                     增长快，核心功能精简
 
 RadixAttention 是 SGLang 核心特性：用 Radix Tree 管理 KV Cache 共享和
-复用，相当于 Day10 的前缀缓存做成了默认行为。
+复用，相当于 20.10 的前缀缓存做成了默认行为。
 
-### 4.3 选型建议
+### 选型建议
 
 选 SGLang：大量结构化输出、多轮对话密集、需要定制 pipeline
 选 vLLM：最广模型兼容性、更成熟的社区和文档、已有 vLLM 工具链
 
-
 ---
 
-## 五、TensorRT-LLM 部署概述
+<a id="s05"></a>
+
+## 05 · TensorRT-LLM 部署概述
 
 和 vLLM/SGLang 的"下载即用"不同，TensorRT-LLM 需要额外的编译步骤：
 
@@ -330,10 +350,11 @@ RadixAttention 是 SGLang 核心特性：用 Radix Tree 管理 KV Cache 共享�
 适用场景：NVIDIA 硬件、追求极致性能、模型参数固定、有 Triton 生态。
 快速迭代场景优先选 vLLM 或 SGLang。
 
-
 ---
 
-## 六、参数调优方法论
+<a id="s06"></a>
+
+## 06 · 参数调优方法论
 
 调优不是玄学，是系统化过程。和调优 JVM 或 Nginx worker 数一样有章可循。
 
@@ -429,10 +450,11 @@ RadixAttention 是 SGLang 核心特性：用 Radix Tree 管理 KV Cache 共享�
     但 P99 延迟是 P50 的 10 倍，用户投诉"有时候特别慢"。
     正确做法：始终关注 P95 和 P99，SLA 要用 P99 来定。
 
-
 ---
 
-## 七、Smoke Test 清单
+<a id="s07"></a>
+
+## 07 · Smoke Test 清单
 
 部署完成后，在宣布"服务已上线"之前必须逐项完成验证：
 
@@ -514,10 +536,11 @@ RadixAttention 是 SGLang 核心特性：用 Radix Tree 管理 KV Cache 共享�
 
     echo "=== Result: ${PASS} passed, ${FAIL} failed ==="
 
-
 ---
 
-## 八、常见部署问题速查
+<a id="s08"></a>
+
+## 08 · 常见部署问题速查
 
     症状                          可能原因                    解决方法
     ──────────────────────────────────────────────────────────────────────────────
@@ -560,16 +583,17 @@ RadixAttention 是 SGLang 核心特性：用 Radix Tree 管理 KV Cache 共享�
             +-- TPOT 高 --> 并发太大 / Prefill 阻塞
             +-- OOM     --> KV Cache 不够
 
-
 ---
 
-## 九、生产部署 Checklist
+<a id="s09"></a>
+
+## 09 · 生产部署 Checklist
 
 ### 部署前
 
     [ ] 模型文件完整（所有分片 + 配置文件，checksum 校验通过）
     [ ] GPU 环境兼容（nvidia-smi 正常，CUDA/驱动版本满足要求）
-    [ ] 容器镜像测试通过（版本锁定，不用 latest 上生产，参考 [[Docker 镜像与容器生命周期]]）
+    [ ] 容器镜像测试通过（版本锁定，不用 latest 上生产，参考 [Docker 镜像与容器生命周期](../DevOps/容器/Docker%20镜像与容器生命周期.md)）
     [ ] 启动参数文档化（每个非默认参数都有设置理由）
     [ ] 资源配额确认（GPU 数量、CPU/内存、存储空间）
 
@@ -582,10 +606,11 @@ RadixAttention 是 SGLang 核心特性：用 Radix Tree 管理 KV Cache 共享�
     [ ] 输出质量验证（代表性 prompt 测试，量化前后对比）
     [ ] 回滚方案就绪（步骤文档化，上一版本可立即恢复）
 
-
 ---
 
-## 十、本章小结
+<a id="s10"></a>
+
+## 10 · 本章小结
 
 原理到操作的映射：
 
@@ -606,12 +631,6 @@ RadixAttention 是 SGLang 核心特性：用 Radix Tree 管理 KV Cache 共享�
 3. **Chat Template 是第一大"模型看起来坏了"的原因** -- 怀疑模型前先查模板。
 4. **永远遵循：基线 -> 加压 -> 调优 -> 验证** -- 跳过任何一步都可能导致生产事故。
 
-### 下一章预告
+---
 
-Day12 将把推理服务搬到 Kubernetes 上：
-- GPU 资源在 K8s 中如何调度（[[Device Plugin]]）
-- 用 [[Helm]] Chart 部署推理服务
-- 基于自定义指标的自动扩缩容（HPA + Prometheus adapter，参考 [[SLO与PromQL深度]]）
-- 多模型服务的流量路由
-
-这是你最熟悉的领域——只是资源从 CPU/内存变成了 GPU。
+[← 上一篇 · FlashAttention、前缀缓存与投机解码](Day10-高级推理优化技术.md) · [本单元目录](../CATALOG.md#unit-21) · [下一篇 · 推理性能测试与瓶颈分析 →](Day13-性能测试与瓶颈分析.md)

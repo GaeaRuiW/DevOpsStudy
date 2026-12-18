@@ -1,16 +1,30 @@
-# Day 14 / 15
+# 推理服务监控与 SLA
 
-## 推理可观测性与 SLA —— 让推理服务像生产系统一样可观测
+[首页](../README.md) / [课程目录](../CATALOG.md) / [21 推理服务部署与运维](../CATALOG.md#unit-21) · 第 03 课
 
-> **关键词**：推理指标 / vLLM Prometheus Metrics / DCGM / SLO 定义 / Grafana Dashboard / 告警规则 / 四层钻取
-> **前置知识**：[[Day13-性能测试与瓶颈分析]]、[[DCGM与GPU可观测]]、[[SLO与PromQL深度]]、[[告警工程与应急响应]]
-> **和部署的关系**：你已经精通 Prometheus + Grafana + 告警。这一天补齐推理服务的特殊指标和 SLO 设计，让你的监控体系覆盖 LLM 推理。
+> **学习目标**　首字延迟上升时，怎样区分排队、计算和显存问题？
 
----
+<details>
+<summary>本篇目录 · 10 节</summary>
 
-## 一、推理服务可观测和传统 Web 服务的区别
+- [01 · 推理服务可观测和传统 Web 服务的区别](#s01)
+- [02 · vLLM / SGLang Prometheus 指标清单](#s02)
+- [03 · GPU 指标层（DCGM 复用）](#s03)
+- [04 · 推理服务 SLO 设计](#s04)
+- [05 · Grafana Dashboard 设计（四层钻取）](#s05)
+- [06 · 告警规则设计](#s06)
+- [07 · 推理服务 On-Call 排障流程](#s07)
+- [08 · 多模型、多集群的可观测性](#s08)
+- [09 · 可观测性与 Benchmark 的闭环](#s09)
+- [10 · 本章小结](#s10)
 
-你在 [[SLO与PromQL深度]] 里学过四大黄金信号，在 [[告警工程与应急响应]]
+</details>
+
+<a id="s01"></a>
+
+## 01 · 推理服务可观测和传统 Web 服务的区别
+
+你在 [SLO与PromQL深度](../DevOps/可观测性/SLO与PromQL深度.md) 里学过四大黄金信号，在 [告警工程与应急响应](../DevOps/可观测性/告警工程与应急响应.md)
 里搭过 RED / USE Dashboard。这些方法论对推理服务完全适用——但指标内涵变了。
 
     传统 Web 服务                        LLM 推理服务
@@ -45,7 +59,7 @@ TTFT 好但 TPOT 差 = "响应快但吐字像挤牙膏"；反过来 = "等半天
 **差异三：GPU 硬件指标和应用指标同等重要**
 
 传统服务出问题很少查 CPU 微架构。推理服务出问题，GPU SM 利用率、显存、
-NVLink 带宽、XID 错误码都是第一手线索——这正是你 [[DCGM与GPU可观测]]
+NVLink 带宽、XID 错误码都是第一手线索——这正是你 [DCGM与GPU可观测](../DevOps/可观测性/DCGM与GPU可观测.md)
 里学过的内容。
 
 ### 指标层次总览（四层钻取模型）
@@ -66,16 +80,17 @@ NVLink 带宽、XID 错误码都是第一手线索——这正是你 [[DCGM与GP
 
 告警基于 Layer 1（用户体验），排障从 Layer 1 向下钻取到 Layer 4（找根因）。
 
-
 ---
 
-## 二、vLLM / SGLang Prometheus 指标清单
+<a id="s02"></a>
+
+## 02 · vLLM / SGLang Prometheus 指标清单
 
 vLLM 默认暴露 /metrics 端点，无需额外配置：
 
     curl http://localhost:8000/metrics
 
-### 2.1 请求级指标（Layer 1 -- 面向 SLO）
+### 请求级指标（Layer 1 -- 面向 SLO）
 
     指标名称                                类型        含义
     ──────────────────────────────────────────────────────────────────
@@ -89,9 +104,9 @@ vLLM 默认暴露 /metrics 端点，无需额外配置：
     vllm:request_failure_total             counter     失败请求计数
 
 histogram 类型自动生成 _bucket/_sum/_count，用 histogram_quantile() 算
-分位数——你在 [[SLO与PromQL深度]] 里已经熟练掌握。
+分位数——你在 [SLO与PromQL深度](../DevOps/可观测性/SLO与PromQL深度.md) 里已经熟练掌握。
 
-### 2.2 引擎级指标（Layer 2 -- 排障与容量规划）
+### 引擎级指标（Layer 2 -- 排障与容量规划）
 
     指标名称                                    类型      含义
     ──────────────────────────────────────────────────────────────────
@@ -113,7 +128,7 @@ histogram 类型自动生成 _bucket/_sum/_count，用 histogram_quantile() 算
 - **num_preemptions_total** 增速反映资源压力。偶尔抢占正常，持续高频说明
   gpu-memory-utilization 设太高或流量超容量。
 
-### 2.3 SGLang 指标
+### SGLang 指标
 
 SGLang 同样暴露 /metrics，核心指标语义对应：
 
@@ -125,15 +140,16 @@ SGLang 同样暴露 /metrics，核心指标语义对应：
 
 同时运维两种引擎时，在 Grafana 用变量切换指标前缀，共用 Dashboard 模板。
 
-
 ---
 
-## 三、GPU 指标层（DCGM 复用）
+<a id="s03"></a>
 
-你在 [[DCGM与GPU可观测]] 里已掌握 DCGM Exporter 架构、指标、XID 和
+## 03 · GPU 指标层（DCGM 复用）
+
+你在 [DCGM与GPU可观测](../DevOps/可观测性/DCGM与GPU可观测.md) 里已掌握 DCGM Exporter 架构、指标、XID 和
 故障自愈。本节只聚焦 DCGM 指标在推理场景下的特殊解读。
 
-### 3.1 推理场景的 DCGM 解读
+### 推理场景的 DCGM 解读
 
     DCGM 指标                         推理场景解读
     ──────────────────────────────────────────────────────────────
@@ -147,7 +163,7 @@ SGLang 同样暴露 /metrics，核心指标语义对应：
     XID Errors                        XID 48=双位ECC, XID 79=GPU掉卡
                                       (你已有完整 XID 知识，直接复用)
 
-### 3.2 DCGM + 推理指标关联分析
+### DCGM + 推理指标关联分析
 
 单独看一层是盲人摸象，两层放在一起才能定位瓶颈：
 
@@ -165,15 +181,16 @@ SGLang 同样暴露 /metrics，核心指标语义对应：
 - KV Cache 低但显存高 --> 模型权重太大，留给 KV Cache 的空间不足
   （考虑量化或换更大显存 GPU）
 
-
 ---
 
-## 四、推理服务 SLO 设计
+<a id="s04"></a>
 
-你在 [[SLO与PromQL深度]] 里学过 SLI/SLO/SLA 和 Error Budget。
+## 04 · 推理服务 SLO 设计
+
+你在 [SLO与PromQL深度](../DevOps/可观测性/SLO与PromQL深度.md) 里学过 SLI/SLO/SLA 和 Error Budget。
 概念完全适用——只需换一套推理特有的 SLI。
 
-### 4.1 推理 SLI / SLO 定义
+### 推理 SLI / SLO 定义
 
     SLI              SLO 目标           为什么选这个值
     ──────────────────────────────────────────────────────────────────
@@ -187,7 +204,7 @@ SGLang 同样暴露 /metrics，核心指标语义对应：
 
 TTFT 和 TPOT 的 SLO 独立跟踪。TTFT 达标不代表 TPOT 达标，反之亦然。
 
-### 4.2 Error Budget
+### Error Budget
 
 计算方法与 SLO 笔记一致：
 
@@ -201,9 +218,9 @@ TTFT 和 TPOT 的 SLO 独立跟踪。TTFT 达标不代表 TPOT 达标，反之�
     耗尽                 停止所有变更，全力恢复
 
 推理服务常见 Budget 消耗源：模型更新后 TTFT 回归、流量突增 KV Cache 打满、
-GPU 硬件故障（XID）、引擎升级 bug（可通过 [[混沌工程与故障注入]] 提前验证）。
+GPU 硬件故障（XID）、引擎升级 bug（可通过 [混沌工程与故障注入](../DevOps/可观测性/混沌工程与故障注入.md) 提前验证）。
 
-### 4.3 SLO 分层
+### SLO 分层
 
     场景               TTFT P99    TPOT P99    可用性     优化方向
     ──────────────────────────────────────────────────────────────────
@@ -214,15 +231,16 @@ GPU 硬件故障（XID）、引擎升级 bug（可通过 [[混沌工程与故障
 
 SLO 越严格成本越高——需要更多 GPU 冗余。SLO 是可靠性和成本的权衡。
 
-
 ---
 
-## 五、Grafana Dashboard 设计（四层钻取）
+<a id="s05"></a>
 
-和你在 [[告警工程与应急响应]] 里搭建的 RED/USE Dashboard 逻辑一致，
+## 05 · Grafana Dashboard 设计（四层钻取）
+
+和你在 [告警工程与应急响应](../DevOps/可观测性/告警工程与应急响应.md) 里搭建的 RED/USE Dashboard 逻辑一致，
 把推理特有指标放进去。
 
-### 5.1 架构
+### 架构
 
     Layer 1: 服务总览（一屏看全局）
     +--------+--------+--------+--------+--------+
@@ -258,7 +276,7 @@ SLO 越严格成本越高——需要更多 GPU 冗余。SLO 是可靠性和成�
     | Container Restarts  | OOM Kill Events      |
     +---------------------+----------------------+
 
-### 5.2 Layer 1 核心 PromQL
+### Layer 1 核心 PromQL
 
 你对 PromQL 已经很熟，直接给查询：
 
@@ -280,7 +298,7 @@ SLO 越严格成本越高——需要更多 GPU 冗余。SLO 是可靠性和成�
      - sum(rate(vllm:time_to_first_token_seconds_bucket{le="0.5"}[1h])))
     / sum(rate(vllm:time_to_first_token_seconds_count[1h]))
 
-### 5.3 Layer 2 核心面板
+### Layer 2 核心面板
 
     # 并发请求分布 (Stacked Area)
     vllm:num_requests_running          -- Running（绿）
@@ -293,24 +311,25 @@ SLO 越严格成本越高——需要更多 GPU 冗余。SLO 是可靠性和成�
     # 抢占速率
     rate(vllm:num_preemptions_total[5m])
 
-### 5.4 Layer 3 和 Layer 4
+### Layer 3 和 Layer 4
 
-Layer 3 复用 [[DCGM与GPU可观测]] 的 GPU Dashboard。
+Layer 3 复用 [DCGM与GPU可观测](../DevOps/可观测性/DCGM与GPU可观测.md) 的 GPU Dashboard。
 Layer 4 复用标准 node_exporter Dashboard。
 在推理 Dashboard 用 Grafana Dashboard Links 一键跳转：
 
     Dashboard Settings -> Links -> 添加到 GPU Dashboard
     传递变量：instance=$instance, gpu=$gpu
 
-
 ---
 
-## 六、告警规则设计
+<a id="s06"></a>
 
-你在 [[告警工程与应急响应]] 里学过告警原则：基于症状、避免风暴、路由到人。
+## 06 · 告警规则设计
+
+你在 [告警工程与应急响应](../DevOps/可观测性/告警工程与应急响应.md) 里学过告警原则：基于症状、避免风暴、路由到人。
 这里直接给推理服务的规则，不重复 AlertManager 配置。
 
-### 6.1 Critical 告警（立即响应）
+### Critical 告警（立即响应）
 
     规则名称                  PromQL 条件                               for
     ─────────────────────────────────────────────────────────────────────────
@@ -325,7 +344,7 @@ Layer 4 复用标准 node_exporter Dashboard。
     GPU_Thermal_Throttle     DCGM_FI_DEV_GPU_TEMP > 85                3m
     GPU_XID_Error            DCGM_FI_DEV_XID_ERRORS != 0              0m
 
-### 6.2 Warning 告警（关注）
+### Warning 告警（关注）
 
     规则名称                  PromQL 条件                               for
     ─────────────────────────────────────────────────────────────────────────
@@ -335,9 +354,9 @@ Layer 4 复用标准 node_exporter Dashboard。
     Error_Budget_Half        budget_remaining < 0.5 (月前半段)          --
     Swap_Active              num_requests_swapped > 0                  5m
 
-### 6.3 告警路由与 Runbook
+### 告警路由与 Runbook
 
-复用 [[告警工程与应急响应]] 的 AlertManager 路由树，增加推理分支：
+复用 [告警工程与应急响应](../DevOps/可观测性/告警工程与应急响应.md) 的 AlertManager 路由树，增加推理分支：
 
     route:
       routes:
@@ -356,12 +375,13 @@ Layer 4 复用标准 node_exporter Dashboard。
       runbook_url: "https://wiki.example.com/runbooks/inference-ttft-breach"
       description: "当前 TTFT P99 = {{ $value }}s，阈值 0.5s"
 
-
 ---
 
-## 七、推理服务 On-Call 排障流程
+<a id="s07"></a>
 
-### 7.1 排障总流程
+## 07 · 推理服务 On-Call 排障流程
+
+### 排障总流程
 
     告警触发
         |
@@ -370,7 +390,7 @@ Layer 4 复用标准 node_exporter Dashboard。
         +-- 不通 --> 检查 Pod / 容器日志 / OOM Kill
         v (通)
     [2] GPU 状态：nvidia-smi / DCGM Dashboard
-        +-- 异常 --> XID? 高温? 掉卡? --> [[DCGM与GPU可观测]]
+        +-- 异常 --> XID? 高温? 掉卡? --> [DCGM与GPU可观测](../DevOps/可观测性/DCGM与GPU可观测.md)
         v (正常)
     [3] 排队深度：vllm:num_requests_waiting
         +-- 高 --> 流量突增? 扩容? 限流?
@@ -384,9 +404,9 @@ Layer 4 复用标准 node_exporter Dashboard。
     [6] 流量模式：QPS / 输入长度分布异常?
         +-- 异常 --> 超长请求? 爬虫? 攻击?
         v
-    [7] 缓解 --> 根因 --> Postmortem（详见 [[IncidentResponse与RCA]]）
+    [7] 缓解 --> 根因 --> Postmortem（详见 [IncidentResponse与RCA](../DevOps/可观测性/IncidentResponse与RCA.md)）
 
-### 7.2 常见场景速查
+### 常见场景速查
 
 **场景 A：TTFT 飙升**
 
@@ -416,12 +436,13 @@ Layer 4 复用标准 node_exporter Dashboard。
     3. 相邻 GPU 也升温?
     缓解：降并发减负载 / 联系基础设施团队
 
-
 ---
 
-## 八、多模型、多集群的可观测性
+<a id="s08"></a>
 
-### 8.1 标签设计
+## 08 · 多模型、多集群的可观测性
+
+### 标签设计
 
 所有推理指标必须携带 model_name 标签：
 
@@ -434,7 +455,7 @@ Layer 4 复用标准 node_exporter Dashboard。
 
 vLLM 默认将 --model 参数值作为 model_name label。
 
-### 8.2 多模型 Dashboard
+### 多模型 Dashboard
 
 Grafana Variables 添加 model_name 下拉框：
 
@@ -443,14 +464,14 @@ Grafana Variables 添加 model_name 下拉框：
 
 所有面板 PromQL 加 {model_name="$model_name"} 过滤。
 
-### 8.3 成本归因
+### 成本归因
 
 按模型计算 GPU-hours，建议在 OpenTelemetry Collector 中为每个请求打上
 model_name 标签，在后端（ClickHouse）做精确成本核算。
 
-### 8.4 跨集群聚合
+### 跨集群聚合
 
-直接复用你已学过的 [[Thanos与VictoriaMetrics]] 方案：
+直接复用你已学过的 [Thanos与VictoriaMetrics](../DevOps/可观测性/Thanos与VictoriaMetrics.md) 方案：
 
     集群 A Prometheus ──+
                         +--> Thanos/VM 全局查询 --> Grafana
@@ -462,7 +483,7 @@ model_name 标签，在后端（ClickHouse）做精确成本核算。
       external_labels:
         cluster: "prod-gpu-east"
 
-### 8.5 请求级链路追踪
+### 请求级链路追踪
 
 指标告诉你"有问题"，Trace 定位"哪个请求有问题"：
 
@@ -475,19 +496,20 @@ model_name 标签，在后端（ClickHouse）做精确成本核算。
     # 日志中追踪
     grep "req-abc123" /var/log/vllm/vllm.log
 
-配合 [[OpenTelemetry生产实战|OpenTelemetry]]（你已有笔记）实现端到端追踪，日志聚合详见 [[分布式日志平台]]。
-
+配合 [OpenTelemetry](../DevOps/可观测性/OpenTelemetry生产实战.md)（你已有笔记）实现端到端追踪，日志聚合详见 [分布式日志平台](../DevOps/系统设计/分布式日志平台.md)。
 
 ---
 
-## 九、可观测性与 Benchmark 的闭环
+<a id="s09"></a>
 
-Day13 的 benchmark 建立性能基线，Day14 的监控跟踪生产性能。两者闭环。
+## 09 · 可观测性与 Benchmark 的闭环
 
-### 9.1 基线对比
+21.02 的 benchmark 建立性能基线，21.03 的监控跟踪生产性能。两者闭环。
+
+### 基线对比
 
     +------------------+         +------------------+
-    | Day13 Benchmark  | ------> | Day14 Monitoring |
+    | 21.02 Benchmark  | ------> | 21.03 Monitoring |
     | TTFT P99 = 380ms |         | TTFT P99 = ???   |
     +------------------+         +--------+---------+
                                           |
@@ -500,12 +522,12 @@ Day13 的 benchmark 建立性能基线，Day14 的监控跟踪生产性能。两
 
 Grafana 面板中画基线参考线，和生产指标放在同一图。
 
-### 9.2 持续 Benchmark
+### 持续 Benchmark
 
 以下变更后必须重新跑 benchmark：模型更新、引擎升级、GPU 驱动更新、
 参数调整、硬件变更。
 
-### 9.3 CI/CD 集成
+### CI/CD 集成
 
     代码提交 --> 构建镜像 --> 运行 Benchmark --> 对比基线
                                                    |
@@ -519,10 +541,11 @@ Grafana 面板中画基线参考线，和生产指标放在同一图。
         - python compare_baseline.py --current results.json --baseline baseline.json
         # TTFT/TPOT 在基线 120% 以内则 pass，否则 exit 1 阻断 deploy
 
-
 ---
 
-## 十、本章小结
+<a id="s10"></a>
+
+## 10 · 本章小结
 
 ### 核心认知
 
@@ -552,8 +575,6 @@ Grafana 面板中画基线参考线，和生产指标放在同一图。
     RED/USE Dashboard            四层钻取 Dashboard
     OpenTelemetry                request_id 端到端追踪
 
-### Day15 预告
+---
 
-最后一天：多硬件生态与生产交付。从 NVIDIA 单一生态扩展到国产 GPU、
-推理芯片适配，以及完整的生产交付 checklist——把 15 天所学串成一条
-可执行的上线流程。
+[← 上一篇 · 推理性能测试与瓶颈分析](Day13-性能测试与瓶颈分析.md) · [本单元目录](../CATALOG.md#unit-21) · [下一篇 · 大模型推理服务架构 →](../AI应用开发/AI-Infra/Day01-LLM推理基础与服务架构.md)

@@ -1,14 +1,36 @@
-## DCGM 与 GPU 可观测 —— AI 集群最贵资源的自动化监控与故障自愈
+# DCGM 与 GPU 监控
 
-> **DevOps 核心知识点**： 为什么 CPU 监控指标完全不适用于 GPU？DCGM Exporter 的部署架构是什么？XID 错误码 48 和 79 分别意味着什么？GPU 掉卡后如何自动隔离节点？训练任务的 MFU 怎么算？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [11 可观测性与可靠性](../../CATALOG.md#unit-11) · 第 04 课
+
+> **学习目标**　利用率、显存和硬件错误指标分别能排查什么？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 为什么 GPU 需要专属可观测？](#s01)
+- [02 · DCGM Exporter 架构](#s02)
+- [03 · 核心 GPU 指标详解](#s03)
+- [04 · XID 错误码深度解析](#s04)
+- [05 · 故障自愈流程](#s05)
+- [06 · 训练任务可观测](#s06)
+- [07 · 推理服务可观测](#s07)
+- [08 · 四层钻取 Dashboard 设计](#s08)
+- [09 · 与长期存储及告警的协同](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **思考题**　为什么 CPU 监控指标完全不适用于 GPU？DCGM Exporter 的部署架构是什么？XID 错误码 48 和 79 分别意味着什么？GPU 掉卡后如何自动隔离节点？训练任务的 MFU 怎么算？
 >
-> **关联主题**：GPU 可观测性是 [[安全与可观测性|Prometheus 监控体系]] 的 AI 专属扩展。GPU 设备注册依赖 [[Device Plugin]]，调度策略依赖 [[Scheduler打分机制]]。推理服务指标（TTFT/TPOT/KV Cache）回顾 [[大模型推理平台]]。训练集群故障恢复（Checkpoint/Gang Scheduling）详见 [[千卡AI训练集群调度]]。
+> **延伸阅读**　GPU 可观测性是 [Prometheus 监控体系](../kubernetes/安全与可观测性.md) 的 AI 专属扩展。GPU 设备注册依赖 [Device Plugin](../kubernetes/Device%20Plugin.md)，调度策略依赖 [Scheduler打分机制](../kubernetes/Scheduler打分机制.md)。推理服务指标（TTFT/TPOT/KV Cache）回顾 [大模型推理平台](../系统设计/大模型推理平台.md)。训练集群故障恢复（Checkpoint/Gang Scheduling）详见 [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md)。
 
 ---
 
-### 一、为什么 GPU 需要专属可观测？
+<a id="s01"></a>
 
-#### 1. CPU 监控工具对 GPU 完全失效
+## 01 · 为什么 GPU 需要专属可观测？
+
+### CPU 监控工具对 GPU 完全失效
 
 传统运维的三板斧 `top` / `htop` / `node_exporter` 只能看到 CPU、内存、磁盘——对 GPU 一无所知。GPU 有完全独立的计算核心（SM）、独立显存（VRAM）、独立温控系统、独立的错误检测机制（ECC/XID）。
 
@@ -20,7 +42,7 @@
 | **错误检测** | `dmesg` / MCE | `XID Error` / `ECC Count` | GPU 有自己的错误分类体系 |
 | **互联带宽** | N/A | `DCGM_FI_DEV_NVLINK_BANDWIDTH_TOTAL` | NVLink 是 GPU 专属互联 |
 
-#### 2. `nvidia-smi` 只是人肉查看，不是自动化监控
+### `nvidia-smi` 只是人肉查看，不是自动化监控
 
 `nvidia-smi` 是 NVIDIA 提供的命令行工具，SRE 可以 SSH 到节点手动查看 GPU 状态。但它的问题：
 
@@ -33,9 +55,11 @@
 
 ---
 
-### 二、DCGM Exporter 架构
+<a id="s02"></a>
 
-#### 1. DCGM 底层原理
+## 02 · DCGM Exporter 架构
+
+### DCGM 底层原理
 
 NVIDIA DCGM（Data Center GPU Manager）是一个底层库，封装了 NVML（NVIDIA Management Library）。比 `nvidia-smi` 更高效——`nvidia-smi` 每次调用都要初始化 NVML 上下文，而 DCGM 是常驻进程，持续采集。
 
@@ -68,7 +92,7 @@ graph TB
     style PROM_STACK fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 2. DaemonSet 部署 YAML
+### DaemonSet 部署 YAML
 
 ```yaml
 # DCGM Exporter DaemonSet — 每个 GPU 节点一个 Pod
@@ -129,7 +153,7 @@ spec:
             name: dcgm-metrics-config
 ```
 
-#### 3. ServiceMonitor YAML
+### ServiceMonitor YAML
 
 ```yaml
 # ServiceMonitor — Prometheus Operator 自动发现 DCGM Exporter
@@ -153,11 +177,13 @@ spec:
       - monitoring
 ```
 
-> **一句话**：DCGM Exporter 以 DaemonSet 部署到每个 GPU 节点 → 暴露 `/metrics` → [[安全与可观测性|ServiceMonitor]] 自动发现 → Prometheus 抓取 → Grafana 可视化 + AlertManager 告警。
+> **一句话**：DCGM Exporter 以 DaemonSet 部署到每个 GPU 节点 → 暴露 `/metrics` → [ServiceMonitor](../kubernetes/安全与可观测性.md) 自动发现 → Prometheus 抓取 → Grafana 可视化 + AlertManager 告警。
 
 ---
 
-### 三、核心 GPU 指标详解
+<a id="s03"></a>
+
+## 03 · 核心 GPU 指标详解
 
 | 指标名称 | DCGM Metric | 含义 | 正常范围 | 告警阈值 | 备注 |
 |---------|-------------|------|---------|---------|------|
@@ -177,7 +203,9 @@ spec:
 
 ---
 
-### 四、XID 错误码深度解析
+<a id="s04"></a>
+
+## 04 · XID 错误码深度解析
 
 XID 是 NVIDIA 定义的 GPU 错误事件 ID，通过 `dmesg | grep NVRM` 或 DCGM 采集到。不同 XID 代表不同严重程度的故障，处理策略截然不同：
 
@@ -193,7 +221,7 @@ XID 是 NVIDIA 定义的 GPU 错误事件 ID，通过 `dmesg | grep NVRM` 或 DC
 
 > **一句话**：XID 48（双比特 ECC）和 XID 79（掉卡）是**必须立即自动化响应**的两个致命错误——前者意味着显存数据不可信，后者意味着 GPU 物理消失。
 
-#### Prometheus 告警规则（检测 XID 48/79）
+### Prometheus 告警规则（检测 XID 48/79）
 
 ```yaml
 groups:
@@ -242,7 +270,9 @@ groups:
 
 ---
 
-### 五、故障自愈流程
+<a id="s05"></a>
+
+## 05 · 故障自愈流程
 
 GPU 故障自愈是 AI 集群 SRE 的核心能力。完整链路如下：
 
@@ -274,7 +304,7 @@ sequenceDiagram
     Note over K8S: 节点恢复调度
 ```
 
-#### 自动化故障响应脚本
+### 自动化故障响应脚本
 
 ```python
 #!/usr/bin/env python3
@@ -326,9 +356,11 @@ if __name__ == "__main__":
 
 ---
 
-### 六、训练任务可观测
+<a id="s06"></a>
 
-#### 1. 核心训练指标
+## 06 · 训练任务可观测
+
+### 核心训练指标
 
 | 指标 | 含义 | 计算方式 | 正常范围 | 告警条件 |
 |------|------|---------|---------|---------|
@@ -338,7 +370,7 @@ if __name__ == "__main__":
 | **Loss Curve** | 训练损失曲线 | 训练框架上报 | 持续下降 | 长时间不降 = 训练异常 |
 | **学习率** | 当前 LR 值 | scheduler 上报 | 按 warmup schedule | 异常突变 |
 
-#### 2. MFU 计算
+### MFU 计算
 
 ```
 MFU = 实际 FLOPS / 理论峰值 FLOPS
@@ -355,7 +387,7 @@ MFU = 420 / 312 ≈ 不可能超过 100%，需修正...
 
 > **一句话**：MFU 是衡量 AI 训练集群效率的**终极指标**——它告诉你昂贵的 GPU 有多少算力真正用在了有意义的计算上。
 
-#### 3. NCCL 通信监控
+### NCCL 通信监控
 
 ```mermaid
 graph LR
@@ -374,13 +406,15 @@ graph LR
     style COMM fill:#fdebd0,stroke:#e67e22
 ```
 
-> 当通信阶段（AllReduce）占比超过总 step 时间的 50%，说明网络是瓶颈——检查 NVLink 带宽、[[千卡AI训练集群调度|RDMA 网络拓扑]]、是否存在跨 Spine 通信。
+> 当通信阶段（AllReduce）占比超过总 step 时间的 50%，说明网络是瓶颈——检查 NVLink 带宽、[RDMA 网络拓扑](../系统设计/千卡AI训练集群调度.md)、是否存在跨 Spine 通信。
 
 ---
 
-### 七、推理服务可观测
+<a id="s07"></a>
 
-回顾 [[大模型推理平台]] 中的推理指标，扩展完整的可观测维度：
+## 07 · 推理服务可观测
+
+回顾 [大模型推理平台](../系统设计/大模型推理平台.md) 中的推理指标，扩展完整的可观测维度：
 
 | 指标 | 全称 | 含义 | 告警阈值 | 数据来源 |
 |------|------|------|---------|---------|
@@ -391,7 +425,7 @@ graph LR
 | **排队长度** | Pending Requests | 等待 GPU 的请求数 | > 10 触发 KEDA 扩容 | `vllm_num_requests_waiting` |
 | **吞吐量** | Tokens/s | 推理集群总吞吐 | 低于基线 50% | vLLM `/metrics` |
 
-#### 推理 Grafana Dashboard 设计
+### 推理 Grafana Dashboard 设计
 
 ```
 ┌─────────────────────────────────────────────────┐
@@ -411,7 +445,9 @@ graph LR
 
 ---
 
-### 八、四层钻取 Dashboard 设计
+<a id="s08"></a>
+
+## 08 · 四层钻取 Dashboard 设计
 
 分层 Dashboard 让 SRE 从宏观到微观逐层定位问题：
 
@@ -443,33 +479,41 @@ graph TB
 
 ---
 
-### 十、与长期存储及告警的协同
+<a id="s09"></a>
+
+## 09 · 与长期存储及告警的协同
 
 GPU 指标数据量大（每卡 10+ 指标 × 15s 间隔），千卡集群的 Prometheus 压力不可忽视：
 
 | 集群规模 | 每秒时序样本数 | 存储方案 | 告警链路 |
 |---------|-------------|---------|---------|
 | < 100 GPU | ~1K samples/s | 单 Prometheus 足够 | AlertManager → 飞书 |
-| 100~1000 GPU | ~10K samples/s | [[Thanos与VictoriaMetrics\|Thanos]] / VictoriaMetrics | AM → Webhook 自动隔离 |
+| 100~1000 GPU | ~10K samples/s | [Thanos](Thanos与VictoriaMetrics.md) / VictoriaMetrics | AM → Webhook 自动隔离 |
 | > 1000 GPU | ~100K samples/s | VictoriaMetrics 集群 + S3 | AM → Webhook + NPD 全自动 |
 
-> 长期 GPU 指标存储（历史温度趋势、ECC 增长曲线）对于**预测性维护**至关重要。结合 [[SLO与PromQL深度]] 中的 PromQL 能力，可以计算 GPU 卡的退化趋势：ECC 单比特错误增长率，提前预判哪张卡即将需要更换。
+> 长期 GPU 指标存储（历史温度趋势、ECC 增长曲线）对于**预测性维护**至关重要。结合 [SLO与PromQL深度](SLO与PromQL深度.md) 中的 PromQL 能力，可以计算 GPU 卡的退化趋势：ECC 单比特错误增长率，提前预判哪张卡即将需要更换。
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 本文主题 | 关联知识点 | 关联笔记 | 关系说明 |
 |---------|----------|---------|---------|
-| DCGM Exporter 部署 | DaemonSet、ServiceMonitor | [[安全与可观测性]] | Prometheus 采集 GPU 指标的桥梁 |
-| GPU 指标体系 | PromQL 查询、告警规则 | [[SLO与PromQL深度]] | GPU 指标的 PromQL 告警和 SLO 定义 |
-| XID 错误处理 | Node 隔离、Pod 驱逐 | [[千卡AI训练集群调度]] | 故障节点隔离后的 Gang 重调度 |
-| 推理服务指标 | TTFT/TPOT/KV Cache | [[大模型推理平台]] | vLLM 推理指标扩展到可观测性维度 |
-| 训练任务监控 | MFU、NCCL、Checkpoint | [[千卡AI训练集群调度]] | 训练效率和容错的可观测基础 |
-| Device Plugin | GPU 设备注册与分配 | [[Device Plugin]] | DCGM 采集的前提是 GPU 被正确注册 |
-| 调度感知 | 拓扑感知、NUMA 亲和 | [[Scheduler打分机制]] | NVLink 带宽指标验证拓扑调度效果 |
-| 长期存储 | Thanos/VictoriaMetrics | [[Thanos与VictoriaMetrics]] | 千卡集群 GPU 指标的长期存储方案 |
-| 告警路由 | AlertManager 分组/抑制 | [[告警工程与应急响应]] | GPU 告警的路由策略和自愈流程 |
-| 三大信号联动 | Metrics→Traces→Logs | [[分布式追踪与日志架构]] | GPU 故障定位需要 Trace + Log 辅助 |
-| 日志分析 | dmesg XID 日志采集 | [[分布式日志平台]] | XID 错误日志的采集和索引 |
-| OTel 集成 | GPU Span 注入 | [[OpenTelemetry生产实战]] | 推理请求 Trace 中携带 GPU 设备信息 |
+| DCGM Exporter 部署 | DaemonSet、ServiceMonitor | [安全与可观测性](../kubernetes/安全与可观测性.md) | Prometheus 采集 GPU 指标的桥梁 |
+| GPU 指标体系 | PromQL 查询、告警规则 | [SLO与PromQL深度](SLO与PromQL深度.md) | GPU 指标的 PromQL 告警和 SLO 定义 |
+| XID 错误处理 | Node 隔离、Pod 驱逐 | [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md) | 故障节点隔离后的 Gang 重调度 |
+| 推理服务指标 | TTFT/TPOT/KV Cache | [大模型推理平台](../系统设计/大模型推理平台.md) | vLLM 推理指标扩展到可观测性维度 |
+| 训练任务监控 | MFU、NCCL、Checkpoint | [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md) | 训练效率和容错的可观测基础 |
+| Device Plugin | GPU 设备注册与分配 | [Device Plugin](../kubernetes/Device%20Plugin.md) | DCGM 采集的前提是 GPU 被正确注册 |
+| 调度感知 | 拓扑感知、NUMA 亲和 | [Scheduler打分机制](../kubernetes/Scheduler打分机制.md) | NVLink 带宽指标验证拓扑调度效果 |
+| 长期存储 | Thanos/VictoriaMetrics | [Thanos与VictoriaMetrics](Thanos与VictoriaMetrics.md) | 千卡集群 GPU 指标的长期存储方案 |
+| 告警路由 | AlertManager 分组/抑制 | [告警工程与应急响应](告警工程与应急响应.md) | GPU 告警的路由策略和自愈流程 |
+| 三大信号联动 | Metrics→Traces→Logs | [分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md) | GPU 故障定位需要 Trace + Log 辅助 |
+| 日志分析 | dmesg XID 日志采集 | [分布式日志平台](../系统设计/分布式日志平台.md) | XID 错误日志的采集和索引 |
+| OTel 集成 | GPU Span 注入 | [OpenTelemetry生产实战](OpenTelemetry生产实战.md) | 推理请求 Trace 中携带 GPU 设备信息 |
+
+---
+
+[← 上一篇 · Thanos 与 VictoriaMetrics 选型](Thanos与VictoriaMetrics.md) · [本单元目录](../../CATALOG.md#unit-11) · [下一篇 · 告警规则与应急响应 →](告警工程与应急响应.md)

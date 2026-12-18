@@ -1,11 +1,31 @@
-## goroutine 与 GMP 调度 —— Go 高并发的底层引擎
+# goroutine 与 GMP 调度模型
 
->
-> **关联主题**：[[进程线程协程]]、[[上下文切换]]、[[Day02-channel与CSP并发模型]]、[[Day04-context包]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [16 Go 并发与语言基础](../../CATALOG.md#unit-16) · 第 01 课
+
+> **学习目标**　用 G、M、P 描述一个 goroutine 从创建到执行的过程。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · goroutine 的本质：用户态协程](#s01)
+- [02 · GMP 模型详解](#s02)
+- [03 · 调度流程：G 从哪里来，到哪里去](#s03)
+- [04 · goroutine 的生命周期](#s04)
+- [05 · 系统调用时 P 的解绑与交接](#s05)
+- [06 · GOMAXPROCS 的含义与调优](#s06)
+- [07 · 异步抢占（Go 1.14+）](#s07)
+- [08 · goroutine 泄漏排查](#s08)
+- [09 · 代码示例：观察 GMP 行为](#s09)
+
+</details>
+
+> **延伸阅读**　[进程线程协程](../../DevOps/操作系统/进程线程协程.md)、[上下文切换](../../DevOps/操作系统/上下文切换.md)、[channel 与 CSP 并发模型](Day02-channel与CSP并发模型.md)、[context 与任务取消](Day04-context包.md)
 
 ---
 
-### 一、goroutine 的本质：用户态协程
+<a id="s01"></a>
+
+## 01 · goroutine 的本质：用户态协程
 
 goroutine 是 Go runtime 管理的**用户态轻量级线程**。它不是 OS 线程，内核对其一无所知——创建、调度、销毁全部由 Go runtime 在用户态完成。
 
@@ -13,12 +33,12 @@ goroutine 是 Go runtime 管理的**用户态轻量级线程**。它不是 OS �
 |------|---------|-----------|
 | **创建者** | 内核（`pthread_create` / `clone`） | Go runtime（`go` 关键字） |
 | **初始栈大小** | 1~8 MB（固定） | **2 KB**（动态增长，最大可达 1 GB） |
-| **切换开销** | ~1-3 μs（陷入内核，保存/恢复寄存器，参见 [[上下文切换]]） | **~200 ns**（纯用户态，只切几个寄存器 + 栈指针） |
+| **切换开销** | ~1-3 μs（陷入内核，保存/恢复寄存器，参见 [上下文切换](../../DevOps/操作系统/上下文切换.md)） | **~200 ns**（纯用户态，只切几个寄存器 + 栈指针） |
 | **调度方式** | 内核抢占式调度 | Go runtime 协作式 + 异步抢占（Go 1.14+） |
 | **单机并发量** | 数千~万级（受内存限制） | **百万级**（2KB × 100万 ≈ 2GB） |
 | **标识** | 有 TID（线程 ID） | **没有 ID**（Go 故意不暴露，防止滥用 thread-local） |
 
-#### 栈的动态增长机制
+### 栈的动态增长机制
 
 goroutine 初始栈只有 2KB。当函数调用深度增加导致栈空间不够时，Go runtime 会触发 **栈扩容**：分配一块更大的栈（通常 2 倍），把旧栈内容拷贝过去，更新所有指向旧栈的指针。
 
@@ -44,7 +64,9 @@ graph LR
 
 ---
 
-### 二、GMP 模型详解
+<a id="s02"></a>
+
+## 02 · GMP 模型详解
 
 Go 的调度器是 **M:N 调度**——将 M 个 goroutine 映射到 N 个 OS 线程上运行。核心由三个实体组成：
 
@@ -81,7 +103,7 @@ graph TB
 | **M**（Machine） | OS Thread | 真正的操作系统线程，由内核调度，执行 G 的代码 |
 | **P**（Processor） | 逻辑处理器 | **调度上下文**，持有本地运行队列。数量默认 = `GOMAXPROCS` = CPU 核心数 |
 
-#### 核心关系
+### 核心关系
 
 - **G 必须绑定到 P 上才能被调度**。P 是 G 和 M 之间的桥梁。
 - **M 必须持有一个 P 才能执行 G**。没有 P 的 M 会休眠。
@@ -89,7 +111,9 @@ graph TB
 
 ---
 
-### 三、调度流程：G 从哪里来，到哪里去
+<a id="s03"></a>
+
+## 03 · 调度流程：G 从哪里来，到哪里去
 
 ```mermaid
 flowchart TB
@@ -118,7 +142,9 @@ flowchart TB
 
 ---
 
-### 四、goroutine 的生命周期
+<a id="s04"></a>
+
+## 04 · goroutine 的生命周期
 
 ```mermaid
 stateDiagram-v2
@@ -140,7 +166,9 @@ stateDiagram-v2
 
 ---
 
-### 五、系统调用时 P 的解绑与交接
+<a id="s05"></a>
+
+## 05 · 系统调用时 P 的解绑与交接
 
 这是常见要点。当 goroutine 执行**阻塞型系统调用**（如文件 IO、CGO 调用）时：
 
@@ -170,7 +198,9 @@ sequenceDiagram
 
 ---
 
-### 六、GOMAXPROCS 的含义与调优
+<a id="s06"></a>
+
+## 06 · GOMAXPROCS 的含义与调优
 
 `GOMAXPROCS` 设置的是 **P 的数量**，即最大并行执行 goroutine 的数量。
 
@@ -178,11 +208,11 @@ sequenceDiagram
 |------|--------|------|
 | **纯 CPU 计算** | = CPU 核心数（默认值） | P 数量 = 核心数，每个核心跑满一个 G |
 | **IO 密集型服务** | = CPU 核心数（默认值即可） | Go 的 netpoll 是非阻塞 IO，不会占用 M |
-| **容器内（K8s Pod）** | 注意 [[Cgroup]] 限制！ | `runtime.NumCPU()` 可能返回宿主机核心数 |
+| **容器内（K8s Pod）** | 注意 [Cgroup](../../DevOps/操作系统/Cgroup.md) 限制！ | `runtime.NumCPU()` 可能返回宿主机核心数 |
 
-#### 容器环境的坑
+### 容器环境的坑
 
-在 [[Cgroup]] 限制了 CPU 的容器中，Go 默认的 `GOMAXPROCS` 会读取宿主机的 CPU 核心数，而不是容器分配的核心数。
+在 [Cgroup](../../DevOps/操作系统/Cgroup.md) 限制了 CPU 的容器中，Go 默认的 `GOMAXPROCS` 会读取宿主机的 CPU 核心数，而不是容器分配的核心数。
 
 **解决方案**：使用 Uber 开源的 `automaxprocs`：
 
@@ -195,7 +225,9 @@ import _ "go.uber.org/automaxprocs"
 
 ---
 
-### 七、异步抢占（Go 1.14+）
+<a id="s07"></a>
+
+## 07 · 异步抢占（Go 1.14+）
 
 Go 1.14 之前，调度器是**协作式**的——只在函数调用时插入调度检查点。如果一个 goroutine 跑一个死循环（无函数调用），它会霸占 M 永远不让出。
 
@@ -203,7 +235,9 @@ Go 1.14 引入**基于信号的异步抢占**：sysmon 监控线程发现某个 
 
 ---
 
-### 八、goroutine 泄漏排查
+<a id="s08"></a>
+
+## 08 · goroutine 泄漏排查
 
 goroutine 泄漏是 Go 后端服务的常见问题——goroutine 创建后永远不退出，内存持续增长。
 
@@ -242,11 +276,13 @@ func main() {
 | `pprof` | `go tool pprof http://localhost:6060/debug/pprof/goroutine`，查看哪些函数卡住了 |
 | `goleak`（Uber 开源） | 单元测试中检测 goroutine 泄漏 |
 
-**预防**：所有 goroutine 必须有退出机制——用 [[Day04-context包|context.WithCancel/Timeout]] 或 done channel 控制生命周期。
+**预防**：所有 goroutine 必须有退出机制——用 [context.WithCancel/Timeout](Day04-context包.md) 或 done channel 控制生命周期。
 
 ---
 
-### 九、代码示例：观察 GMP 行为
+<a id="s09"></a>
+
+## 09 · 代码示例：观察 GMP 行为
 
 ```go
 package main
@@ -281,3 +317,7 @@ func main() {
     fmt.Printf("结束后 goroutine 数: %d\n", runtime.NumGoroutine())
 }
 ```
+
+---
+
+[← 学习路线](../../README.md) · [本单元目录](../../CATALOG.md#unit-16) · [下一篇 · channel 与 CSP 并发模型 →](Day02-channel与CSP并发模型.md)

@@ -1,13 +1,33 @@
-# Day05 - 分布式训练与参数高效微调 (PEFT)
+# 分布式训练与参数高效微调
 
-> AI Infra 7 天系列 · 第 5 天
-> 核心主题: 当模型大到一张卡装不下, 我们如何训练? 训练完之后, 如何低成本适配下游任务?
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [22 AI 基础设施与平台设计](../../CATALOG.md#unit-22) · 第 05 课
 
----
+> **学习目标**　区分降低训练状态占用和减少可训练参数的方案。
 
-## 1. 分布式训练概述
+<details>
+<summary>本篇目录 · 13 节</summary>
 
-### 1.1 为什么需要分布式训练
+- [01 · 分布式训练概述](#s01)
+- [02 · 数据并行 (Data Parallelism)](#s02)
+- [03 · 模型并行](#s03)
+- [04 · DeepSpeed ZeRO](#s04)
+- [05 · LoRA: 低秩适配](#s05)
+- [06 · QLoRA: 量化基座 + LoRA](#s06)
+- [07 · Unsloth: 2x 加速微调](#s07)
+- [08 · PEFT 方法全景](#s08)
+- [09 · 微调数据准备与训练流程](#s09)
+- [10 · 分布式训练通信原语](#s10)
+- [11 · 对齐技术: RLHF / DPO / PPO / KTO](#s11)
+- [12 · LLaMA-Factory: 一站式微调平台](#s12)
+- [13 · 知识图谱](#s13)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 分布式训练概述
+
+### 为什么需要分布式训练
 
 大模型时代, 模型参数量从百亿到万亿级别急剧增长:
 
@@ -22,7 +42,7 @@
 
 > **核心矛盾**: 模型参数爆炸式增长 vs 单 GPU 显存有限 (A100 80GB, H100 80GB)
 
-### 1.2 训练内存分析
+### 训练内存分析
 
 训练时 GPU 显存中需要存放的内容远不止模型参数本身:
 
@@ -56,7 +76,7 @@
 > **结论**: 即使是 "只有" 8B 参数的 Llama-3, 全精度训练也需要 2-3 张 A100。
 > 对于 70B/405B 模型, 需要几十甚至上百张 GPU 协同工作。
 
-### 1.3 混合精度训练 (Mixed Precision)
+### 混合精度训练 (Mixed Precision)
 
 在进入分布式之前, 先了解混合精度——它是降低显存的第一步:
 
@@ -77,7 +97,7 @@
 - **BF16 (bfloat16)**: 相比 FP16 有更大的动态范围, 不容易溢出, 是当前大模型训练的主流精度
 - 显存节省: 激活值和梯度用 BF16 存储, 约省 30-40%
 
-### 1.4 三大并行策略总览
+### 三大并行策略总览
 
 ```
                     分布式训练并行策略
@@ -101,9 +121,11 @@
 
 ---
 
-## 2. 数据并行 (Data Parallelism)
+<a id="s02"></a>
 
-### 2.1 DDP: Distributed Data Parallel
+## 02 · 数据并行 (Data Parallelism)
+
+### DDP: Distributed Data Parallel
 
 DDP 是最基础的数据并行方案, PyTorch 原生支持:
 
@@ -156,7 +178,7 @@ for batch in dataloader:
 > 每个 GPU 必须存储完整的模型副本 (参数 + 梯度 + 优化器状态)。
 > 当模型本身就超过单 GPU 显存时, DDP 无能为力。
 
-### 2.2 FSDP: Fully Sharded Data Parallel
+### FSDP: Fully Sharded Data Parallel
 
 FSDP 是 ZeRO-3 的 PyTorch 原生实现, 解决了 DDP 的内存瓶颈:
 
@@ -201,7 +223,7 @@ Backward Pass:
 > **FSDP 的代价**: 用通信换内存。每次 forward/backward 都需要 all-gather 通信,
 > 但在 NVLink/NVSwitch 高带宽互联下, 通信开销可接受。
 
-### 2.3 FSDP2: PyTorch 2.x 最新一代
+### FSDP2: PyTorch 2.x 最新一代
 
 FSDP2 是基于 **DTensor** 重写的下一代 FSDP, 解决了 FSDP1 的多项架构缺陷:
 
@@ -265,9 +287,11 @@ FSDP2 Per-Parameter (DTensor):
 
 ---
 
-## 3. 模型并行
+<a id="s03"></a>
 
-### 3.1 张量并行 (Tensor Parallelism, TP)
+## 03 · 模型并行
+
+### 张量并行 (Tensor Parallelism, TP)
 
 张量并行将单个层的权重矩阵切分到多个 GPU 上, 实现层内并行:
 
@@ -335,7 +359,7 @@ GPU 0: X_0, W_0 = W[:d_in/2, :]    GPU 1: X_1, W_1 = W[d_in/2:, :]
 > 必须依赖 NVLink (900 GB/s on H100) 提供的超高带宽。
 > 跨节点网络 (即使 400Gbps InfiniBand ≈ 50 GB/s) 远不够。
 
-### 3.2 流水线并行 (Pipeline Parallelism, PP)
+### 流水线并行 (Pipeline Parallelism, PP)
 
 流水线并行将模型的不同层放在不同 GPU 上:
 
@@ -371,7 +395,7 @@ bubble 比例: (PP_size - 1) / num_micro_batches
 > **PP 适用场景**: 跨节点通信。相比 TP, PP 只在层与层之间做 P2P 通信,
 > 通信量小得多, 对带宽要求低, 适合节点间通信。
 
-### 3.3 专家并行 (Expert Parallelism, EP)
+### 专家并行 (Expert Parallelism, EP)
 
 专家并行是 **MoE (Mixture of Experts)** 模型专用的并行策略:
 
@@ -405,7 +429,7 @@ Step 4: All-to-All 通信, 将结果返回给原始 GPU
 - 使用 EP 将 256 个 experts 分散到多节点
 - 结合 DP + TP + PP + EP 四维并行
 
-### 3.4 混合并行 (3D/4D Parallelism)
+### 混合并行 (3D/4D Parallelism)
 
 实际大规模训练中, 单一并行策略往往不够, 需要组合使用:
 
@@ -462,9 +486,11 @@ torchrun --nproc_per_node=8 --nnodes=4 \
 
 ---
 
-## 4. DeepSpeed ZeRO
+<a id="s04"></a>
 
-### 4.1 ZeRO 三个阶段
+## 04 · DeepSpeed ZeRO
+
+### ZeRO 三个阶段
 
 DeepSpeed ZeRO (Zero Redundancy Optimizer) 通过分片消除数据并行中的冗余存储:
 
@@ -496,7 +522,7 @@ DeepSpeed ZeRO (Zero Redundancy Optimizer) 通过分片消除数据并行中的�
 | Stage 2 | 24 GB | 5.3x 节省 |
 | Stage 3 | 8 GB | 16x 节省 |
 
-### 4.2 ZeRO-Offload
+### ZeRO-Offload
 
 当 GPU 显存不够时, 可以将部分数据卸载到 CPU 内存甚至 NVMe SSD:
 
@@ -516,7 +542,7 @@ DeepSpeed ZeRO (Zero Redundancy Optimizer) 通过分片消除数据并行中的�
 └──────────────────────────────────────────┘
 ```
 
-### 4.3 DeepSpeed 配置示例
+### DeepSpeed 配置示例
 
 ```json
 {
@@ -574,7 +600,7 @@ trainer = Trainer(
 trainer.train()
 ```
 
-### 4.4 DeepSpeed vs FSDP2 对比
+### DeepSpeed vs FSDP2 对比
 
 | 维度 | DeepSpeed ZeRO-3 | FSDP2 (PyTorch 原生) |
 |------|------------------|---------------------|
@@ -597,9 +623,11 @@ trainer.train()
 
 ---
 
-## 5. LoRA: 低秩适配
+<a id="s05"></a>
 
-### 5.1 核心思想
+## 05 · LoRA: 低秩适配
+
+### 核心思想
 
 > **论文**: "LoRA: Low-Rank Adaptation of Large Language Models"
 > Hu et al., Microsoft, 2021
@@ -664,7 +692,7 @@ LoRA r=16 注入所有 4 个投影:
 占全部 8B 参数的 0.26%
 ```
 
-### 5.2 关键超参数
+### 关键超参数
 
 | 超参数 | 推荐值 | 说明 |
 |--------|-------|------|
@@ -683,7 +711,7 @@ LoRA r=16 注入所有 4 个投影:
 > **alpha/r 缩放**: 当 alpha=2r 时, 缩放因子 = 2, 意味着 LoRA 分支的输出被放大 2 倍。
 > 这个设计让更换 r 值时不需要重新调整学习率。
 
-### 5.3 代码实现
+### 代码实现
 
 ```python
 from peft import LoraConfig, get_peft_model, TaskType
@@ -734,9 +762,11 @@ model.save_pretrained("./lora_adapter")
 
 ---
 
-## 6. QLoRA: 量化基座 + LoRA
+<a id="s06"></a>
 
-### 6.1 核心思想
+## 06 · QLoRA: 量化基座 + LoRA
+
+### 核心思想
 
 > **论文**: "QLoRA: Efficient Finetuning of Quantized LLMs"
 > Dettmers et al., University of Washington, 2023
@@ -760,7 +790,7 @@ QLoRA 架构:
 └──────────────────────────────────────────────┘
 ```
 
-### 6.2 关键技术
+### 关键技术
 
 **NF4 (NormalFloat 4-bit)**:
 
@@ -797,7 +827,7 @@ NF4: 基于正态分布的非均匀量化
   节省的显存看似不多, 但在大模型上积少成多
 ```
 
-### 6.3 内存对比
+### 内存对比
 
 | 方法 | Llama-3-8B 显存 | 可用 GPU |
 |------|----------------|---------|
@@ -809,7 +839,7 @@ NF4: 基于正态分布的非均匀量化
 > **QLoRA 的革命性意义**: 让普通消费级 GPU 也能微调大模型!
 > RTX 3090 (24GB) 甚至 RTX 4060 Ti (16GB) 都可以微调 8B 模型。
 
-### 6.4 代码实现
+### 代码实现
 
 ```python
 import torch
@@ -860,9 +890,11 @@ model.print_trainable_parameters()
 
 ---
 
-## 7. Unsloth: 2x 加速微调
+<a id="s07"></a>
 
-### 7.1 核心原理
+## 07 · Unsloth: 2x 加速微调
+
+### 核心原理
 
 Unsloth 通过自定义 **Triton kernel** 替换标准 PyTorch 算子, 在不改变训练逻辑的情况下实现加速:
 
@@ -900,7 +932,7 @@ Unsloth 通过自定义 **Triton kernel** 替换标准 PyTorch 算子, 在不改
 
 > **总体效果**: 训练速度 2x, 显存节省 60%, 且**数学上等价** (不损失精度)。
 
-### 7.2 使用示例
+### 使用示例
 
 ```python
 from unsloth import FastLanguageModel
@@ -967,9 +999,11 @@ trainer.train()
 
 ---
 
-## 8. PEFT 方法全景
+<a id="s08"></a>
 
-### 8.1 方法对比总表
+## 08 · PEFT 方法全景
+
+### 方法对比总表
 
 | 方法 | 可训练参数 | 内存 (8B 模型) | 训练速度 | 质量 | 适用场景 |
 |------|----------|--------------|---------|------|---------|
@@ -983,7 +1017,7 @@ trainer.train()
 | AdaLoRA | 自适应 | ~20 GB | 1.5x | 很好 | 自动调秩 |
 | DoRA | 0.26% | ~20 GB | 1.8x | 更好 | 追求质量 |
 
-### 8.2 其他 PEFT 方法简介
+### 其他 PEFT 方法简介
 
 **Prefix Tuning**: 在输入前添加可训练的 "虚拟 token" 向量
 
@@ -1014,7 +1048,7 @@ DoRA 将权重分解为方向和大小:
 → 解耦方向和大小的学习, 效果优于标准 LoRA
 ```
 
-### 8.3 如何选择 PEFT 方法
+### 如何选择 PEFT 方法
 
 ```
                    PEFT 方法选择决策树
@@ -1035,9 +1069,11 @@ DoRA 将权重分解为方向和大小:
 
 ---
 
-## 9. 微调数据准备与训练流程
+<a id="s09"></a>
 
-### 9.1 常用数据格式
+## 09 · 微调数据准备与训练流程
+
+### 常用数据格式
 
 **Alpaca 格式** (最常用的指令微调格式):
 
@@ -1080,7 +1116,7 @@ DoRA 将权重分解为方向和大小:
 机器学习是人工智能的一个分支...<|im_end|>
 ```
 
-### 9.2 数据处理关键点
+### 数据处理关键点
 
 ```python
 def format_instruction(sample):
@@ -1119,7 +1155,7 @@ dataset = dataset.map(format_instruction)
 | 数据多样性 | 覆盖多种任务类型和难度 |
 | 去重 | 移除重复和近似重复样本 |
 
-### 9.3 SFT 完整训练流程
+### SFT 完整训练流程
 
 ```python
 import torch
@@ -1203,7 +1239,7 @@ trainer.save_model("./sft_output/final_adapter")
 tokenizer.save_pretrained("./sft_output/final_adapter")
 ```
 
-### 9.4 评估指标
+### 评估指标
 
 | 指标 | 说明 | 适用场景 |
 |------|------|---------|
@@ -1215,7 +1251,7 @@ tokenizer.save_pretrained("./sft_output/final_adapter")
 | MT-Bench | GPT-4 自动评分 | 对话能力 |
 | MMLU / C-Eval | 多选题基准 | 知识能力 |
 
-### 9.5 微调最佳实践
+### 微调最佳实践
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -1257,11 +1293,13 @@ tokenizer.save_pretrained("./sft_output/final_adapter")
 
 ---
 
-## 10. 分布式训练通信原语
+<a id="s10"></a>
+
+## 10 · 分布式训练通信原语
 
 > 理解通信原语是理解分布式训练的基础。
 
-### 10.1 核心通信操作
+### 核心通信操作
 
 ```
 AllReduce (全归约):
@@ -1290,7 +1328,7 @@ Broadcast (广播):
   用途: 初始化时同步模型参数
 ```
 
-### 10.2 通信带宽层次
+### 通信带宽层次
 
 ```
 通信带宽层次 (决定并行策略选择):
@@ -1312,9 +1350,11 @@ Broadcast (广播):
 
 ---
 
-## 11. 对齐技术: RLHF / DPO / PPO / KTO
+<a id="s11"></a>
 
-### 11.1 为什么需要对齐 (Alignment)
+## 11 · 对齐技术: RLHF / DPO / PPO / KTO
+
+### 为什么需要对齐 (Alignment)
 
 大模型训练通常遵循三阶段流水线:
 
@@ -1339,7 +1379,7 @@ Broadcast (广播):
 - 诚实性 (Honest): 不编造事实, 不自信地胡说
 - 核心信号: **人类偏好** — 给定同一个问题, 哪个回答更好
 
-### 11.2 RLHF (Reinforcement Learning from Human Feedback)
+### RLHF (Reinforcement Learning from Human Feedback)
 
 RLHF 是最早被广泛使用的对齐方法 (InstructGPT / ChatGPT):
 
@@ -1426,7 +1466,7 @@ for batch in dataloader:
 - Reward Hacking: 策略模型学会欺骗奖励模型而非真正提升质量
 - 工程复杂度高: 需要协调多个模型的训练和推理
 
-### 11.3 DPO (Direct Preference Optimization)
+### DPO (Direct Preference Optimization)
 
 DPO 是 2023 年提出的突破性方法, 核心思想: **跳过 Reward Model, 直接从偏好数据优化策略**。
 
@@ -1509,7 +1549,7 @@ trainer.train()
 - **优点**: 训练稳定 (标准梯度下降), 实现简单, 显存友好
 - **缺点**: 对数据质量更敏感 (没有 RM 做缓冲), 偏好对的标注质量直接决定效果
 
-### 11.4 KTO (Kahneman-Tversky Optimization)
+### KTO (Kahneman-Tversky Optimization)
 
 KTO 进一步降低了数据要求: **不需要配对偏好数据, 只需要二元标签 (好/坏)**。
 
@@ -1544,7 +1584,7 @@ KTO Loss 设计:
 - 现有数据复用: 很多场景天然有二元反馈 (点赞/踩, 采纳/忽略)
 - 标注一致性: 二元标签的标注者间一致性远高于偏好排序
 
-### 11.5 GRPO (Group Relative Policy Optimization)
+### GRPO (Group Relative Policy Optimization)
 
 GRPO 是 DeepSeek-R1 使用的对齐方法, 进一步简化了 RLHF:
 
@@ -1566,7 +1606,7 @@ GRPO: 用组内相对排序替代 Critic
   - 训练更稳定, 同时保持 RL 的探索能力
 ```
 
-### 11.6 对齐方法对比
+### 对齐方法对比
 
 ```
 ┌──────────────────┬──────────────┬──────────────┬──────────────┬──────────────┐
@@ -1593,9 +1633,11 @@ GRPO: 用组内相对排序替代 Critic
 
 ---
 
-## 12. LLaMA-Factory: 一站式微调平台
+<a id="s12"></a>
 
-### 12.1 概述
+## 12 · LLaMA-Factory: 一站式微调平台
+
+### 概述
 
 LLaMA-Factory 是目前最流行的开源 LLM 微调框架, 提供从数据准备到模型导出的完整工具链:
 
@@ -1615,7 +1657,7 @@ LLaMA-Factory 定位:
 └──────────────────────────────────────────────────────────┘
 ```
 
-### 12.2 核心特性
+### 核心特性
 
 **支持的模型** (100+):
 
@@ -1659,7 +1701,7 @@ LLaMA-Factory 定位:
   - 自定义评估数据集
 ```
 
-### 12.3 快速上手
+### 快速上手
 
 **安装**:
 
@@ -1701,7 +1743,7 @@ llamafactory-cli chat examples/inference/llama3_lora_sft.yaml
 llamafactory-cli export examples/merge_lora/llama3_lora_sft.yaml
 ```
 
-### 12.4 YAML 配置示例
+### YAML 配置示例
 
 **LoRA SFT 训练配置**:
 
@@ -1778,7 +1820,7 @@ bf16: true
 output_dir: saves/llama3-8b/lora/dpo
 ```
 
-### 12.5 自定义数据集注册
+### 自定义数据集注册
 
 ```json
 // data/dataset_info.json 中添加自定义数据集
@@ -1805,7 +1847,7 @@ output_dir: saves/llama3-8b/lora/dpo
 }
 ```
 
-### 12.6 典型工作流
+### 典型工作流
 
 ```
 LLaMA-Factory 完整工作流:
@@ -1833,7 +1875,7 @@ LLaMA-Factory 完整工作流:
        └── 输出完整模型 → vLLM / TGI 部署
 ```
 
-### 12.7 与其他微调工具对比
+### 与其他微调工具对比
 
 ```
 ┌──────────────────┬────────────┬─────────────┬───────────┬──────────────────┐
@@ -1857,10 +1899,12 @@ LLaMA-Factory 完整工作流:
 
 ---
 
-## 知识图谱
+<a id="s13"></a>
+
+## 13 · 知识图谱
 
 ```
-分布式训练与参数高效微调 (Day05)
+分布式训练与参数高效微调 (22.05)
 │
 ├── 分布式训练基础
 │   ├── 为什么需要 → 模型太大 (7B-405B), 单卡装不下
@@ -1925,10 +1969,12 @@ LLaMA-Factory 完整工作流:
 
 ---
 
-> **Day05 总结**: 分布式训练解决 "装不下" 的问题 (DP/TP/PP/EP),
+> **22.05 总结**: 分布式训练解决 "装不下" 的问题 (DP/TP/PP/EP),
 > PEFT 解决 "训不起" 的问题 (LoRA/QLoRA/Unsloth),
 > 对齐技术解决 "不听话" 的问题 (RLHF/DPO/KTO/GRPO),
 > LLaMA-Factory 让全流程 "开箱即用"。
 > 四者结合, 让从消费级 GPU 到千卡集群都能高效训练、微调和对齐大模型。
->
-> **下一篇**: Day06 - 推理优化与模型部署 (vLLM, TensorRT-LLM, 量化推理)
+
+---
+
+[← 上一篇 · KV Cache 复用与推理加速](Day04-KV-Cache优化与推理加速.md) · [本单元目录](../../CATALOG.md#unit-22) · [下一篇 · GPU 集群资源与工作负载编排 →](Day06-GPU基础设施与集群编排.md)

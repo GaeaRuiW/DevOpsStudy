@@ -1,10 +1,31 @@
-## Linux 网络与系统排障 —— TCP 深度 / 内核调优 / 性能基准 / 容器网络隔离
+# Linux 网络与系统排障
 
-> **关联主题**：[[Kubernetes生产排障Runbook]] · [[IncidentResponse与RCA]] · [[CNI底层原理]] · [[tcp]] · [[可观测性]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [03 Linux I/O 与排障](../../CATALOG.md#unit-03) · 第 09 课
+
+> **学习目标**　服务响应变慢时，怎样按 CPU、内存、磁盘和网络逐项排查？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · Linux 排障总框架](#s02)
+- [03 · 502/504 全链路排查](#s03)
+- [04 · DNS 解析失败怎么排](#s04)
+- [05 · TLS 证书问题怎么排](#s05)
+- [06 · TCP 深度剖析](#s06)
+- [07 · 系统资源排查（TIME_WAIT / FD / CPU / 内存 / 磁盘）](#s07)
+- [08 · 内核参数调优 / iptables / eBPF / 性能基准](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Kubernetes生产排障Runbook](../kubernetes/Kubernetes生产排障Runbook.md) · [IncidentResponse与RCA](../可观测性/IncidentResponse与RCA.md) · [CNI底层原理](../网络/CNI底层原理.md) · [tcp](../网络/tcp.md) · [可观测性](../可观测性/OpenTelemetry生产实战.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TD
@@ -48,7 +69,9 @@ graph TD
 
 ---
 
-### 一、Linux 排障总框架
+<a id="s02"></a>
+
+## 02 · Linux 排障总框架
 
 生产排障 **先问四个问题**：
 
@@ -75,7 +98,9 @@ graph TD
 
 ---
 
-### 二、502/504 全链路排查
+<a id="s03"></a>
+
+## 03 · 502/504 全链路排查
 
 | 状态码 | 含义 | 典型根因 |
 |--------|------|----------|
@@ -132,7 +157,9 @@ proxy_send_timeout    30s;  # 发送请求到 upstream 超时
 
 ---
 
-### 三、DNS 解析失败怎么排
+<a id="s04"></a>
+
+## 04 · DNS 解析失败怎么排
 
 ```bash
 cat /etc/resolv.conf              # 查看 nameserver 配置
@@ -166,7 +193,9 @@ kubectl get ep -n kube-system kube-dns    # 确认 CoreDNS endpoints
 
 ---
 
-### 四、TLS 证书问题怎么排
+<a id="s05"></a>
+
+## 05 · TLS 证书问题怎么排
 
 | 错误信息 | 原因 | 排查方向 |
 |----------|------|----------|
@@ -190,9 +219,11 @@ curl -vI https://example.com 2>&1 | grep -E "SSL|subject|expire|issuer"
 
 ---
 
-### 五、TCP 深度剖析
+<a id="s06"></a>
 
-#### 5.1 三次握手详解
+## 06 · TCP 深度剖析
+
+### 三次握手详解
 
 ```text
 Client                    Server
@@ -211,7 +242,7 @@ Client                    Server
 | ② SYN-ACK 丢失 | 客户端重传 SYN | 服务端半连接队列满（SYN Flood） |
 | ③ ACK 丢失 | 服务端重传 SYN-ACK | 全连接队列满（accept queue overflow） |
 
-#### 5.2 四次挥手与状态
+### 四次挥手与状态
 
 ```text
 主动关闭方              被动关闭方
@@ -259,7 +290,7 @@ netstat -s | grep -i "SYNs to LISTEN"                  # 半连接队列溢出
 netstat -s | grep -i "overflowed"                      # 全连接队列溢出
 ```
 
-#### 5.3 半连接队列与全连接队列
+### 半连接队列与全连接队列
 
 - **半连接队列**（SYN Queue）：存放 SYN_RECV 状态连接，大小由 `tcp_max_syn_backlog` 控制
 - **全连接队列**（Accept Queue）：存放完成三次握手等待 `accept()` 的连接，大小由 `min(backlog, somaxconn)` 控制
@@ -272,7 +303,7 @@ ss -ltn | grep :80
 
 **SYN Flood 防护**：开启 `tcp_syncookies` 绕过半连接队列限制。
 
-#### 5.4 拥塞控制
+### 拥塞控制
 
 **四个阶段**：慢启动 → 拥塞避免 → 快重传 → 快恢复
 
@@ -302,9 +333,11 @@ sysctl -p
 
 ---
 
-### 六、系统资源排查（TIME_WAIT / FD / CPU / 内存 / 磁盘）
+<a id="s07"></a>
 
-#### 6.1 TIME_WAIT 多是不是问题
+## 07 · 系统资源排查（TIME_WAIT / FD / CPU / 内存 / 磁盘）
+
+### TIME_WAIT 多是不是问题
 
 TIME_WAIT 是 TCP 主动关闭方保留连接状态（等待 2MSL），**防止旧包污染新连接**。
 
@@ -335,7 +368,7 @@ location / {
 }
 ```
 
-#### 6.2 文件描述符耗尽
+### 文件描述符耗尽
 
 **现象**：`Too many open files` / `accept4() failed (24: Too many open files)`
 
@@ -350,7 +383,7 @@ lsof -p <pid> | awk '{print $5}' | sort | uniq -c | sort -nr | head
 
 🔑 **根因**：连接未关闭、文件句柄泄漏、日志文件被删除但进程仍持有 FD、短连接风暴。
 
-#### 6.3 CPU 高怎么排
+### CPU 高怎么排
 
 ```bash
 top                                         # 全局概览（看 user/sys/iowait/steal）
@@ -365,7 +398,7 @@ perf top -p <pid>                           # 实时热点函数
 | **iowait%** 高 | 磁盘慢、网络存储延迟 |
 | **steal%** 高 | 虚拟化宿主机 CPU 争抢（超卖） |
 
-#### 6.4 内存高 / OOM 怎么排
+### 内存高 / OOM 怎么排
 
 ```bash
 free -m
@@ -378,7 +411,7 @@ ps -eo pid,ppid,cmd,%mem,rss --sort=-rss | head
 
 ⚠️ **容器坑**：应用 heap 不高，但大文件读取导致 page cache 增长，也会触发 cgroup OOM。
 
-#### 6.5 磁盘满怎么排
+### 磁盘满怎么排
 
 ```bash
 df -h                                       # 文件系统使用率
@@ -392,9 +425,11 @@ lsof | grep deleted                         # 已删除但仍占用的文件
 
 ---
 
-### 七、内核参数调优 / iptables / eBPF / 性能基准
+<a id="s08"></a>
 
-#### 7.1 内核参数调优速查表
+## 08 · 内核参数调优 / iptables / eBPF / 性能基准
+
+### 内核参数调优速查表
 
 | 参数 | 默认值 | 建议值 | 场景 |
 |------|--------|--------|------|
@@ -436,7 +471,7 @@ sysctl -p /etc/sysctl.d/99-tuning.conf
 - `vm.overcommit_memory=1` 要配合 OOM score 使用，避免关键进程被 kill
 - 调参前 **必须理解默认值存在的原因**，盲目调参比不调更危险
 
-#### 7.2 iptables 与防火墙调试
+### iptables 与防火墙调试
 
 **四表五链基础**：
 
@@ -474,7 +509,7 @@ iptables -t nat -L KUBE-NODEPORTS -nv
 
 💀 **NAT 排查要点**：SNAT（源地址转换，出站）、DNAT（目标地址转换，入站）、MASQUERADE（动态 SNAT）。问题常出在规则顺序（first match wins）和 conntrack 状态不一致。
 
-#### 7.3 eBPF 可观测性
+### eBPF 可观测性
 
 eBPF 允许在内核中安全运行沙箱程序，**无需修改内核或加载模块**，是新一代可观测性基础。
 
@@ -512,7 +547,7 @@ bpftrace -e 'kprobe:vfs_read /pid == 12345/ { @start[tid] = nsecs; }
 | 部署依赖 | 内核 4.x+ 内置 | 需要 kernel-devel 包 |
 | 推荐 | ✅ 生产首选 | 遗留系统备选 |
 
-#### 7.4 性能基准测试
+### 性能基准测试
 
 **工具对比表**：
 
@@ -578,44 +613,50 @@ go tool pprof http://localhost:6060/debug/pprof/goroutine           # Goroutine 
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```text
 Linux 网络与系统排障
 ├── 排障方法论
-│   ├── USE Method (Utilization/Saturation/Errors) → [[USE方法论]]
-│   ├── RED Method (Rate/Errors/Duration) → [[RED方法论]]
+│   ├── USE Method (Utilization/Saturation/Errors) → USE方法论
+│   ├── RED Method (Rate/Errors/Duration) → RED方法论
 │   └── 四个先问 (影响面/类型/变更/止血)
 ├── 应用层排障
-│   ├── 502/504 全链路排查 → [[Nginx排障]]
-│   ├── DNS 解析失败 → [[CoreDNS]] · [[K8s DNS]]
-│   └── TLS 证书排查 → [[TLS与证书管理]]
+│   ├── 502/504 全链路排查 → Nginx排障
+│   ├── DNS 解析失败 → CoreDNS · K8s DNS
+│   └── TLS 证书排查 → TLS与证书管理
 ├── TCP 深度
-│   ├── 三次握手 / 四次挥手 → [[tcp]]
-│   ├── TIME_WAIT / CLOSE_WAIT → [[TIME_WAIT]]
-│   ├── 半连接队列 / 全连接队列 → [[SYN Flood 防护]]
-│   └── 拥塞控制 BBR vs CUBIC → [[网络优化]]
+│   ├── 三次握手 / 四次挥手 → tcp
+│   ├── TIME_WAIT / CLOSE_WAIT → TIME_WAIT
+│   ├── 半连接队列 / 全连接队列 → SYN Flood 防护
+│   └── 拥塞控制 BBR vs CUBIC → 网络优化
 ├── 系统资源排障
-│   ├── CPU (user/system/iowait/steal) → [[CPU排障]]
-│   ├── 内存 / OOM → [[Linux内存管理]]
-│   ├── 磁盘 / inode → [[磁盘排障]]
-│   └── 文件描述符 → [[FD与ulimit]]
+│   ├── CPU (user/system/iowait/steal) → CPU排障
+│   ├── 内存 / OOM → Linux内存管理
+│   ├── 磁盘 / inode → 磁盘排障
+│   └── 文件描述符 → FD与ulimit
 ├── 内核调优
-│   ├── sysctl 关键参数 → [[sysctl调优]]
-│   ├── iptables 四表五链 → [[iptables]]
-│   ├── conntrack 表 → [[conntrack排障]]
-│   └── kube-proxy iptables/IPVS → [[CNI底层原理]]
+│   ├── sysctl 关键参数 → sysctl调优
+│   ├── iptables 四表五链 → iptables
+│   ├── conntrack 表 → conntrack排障
+│   └── kube-proxy iptables/IPVS → CNI底层原理
 ├── 可观测性
-│   ├── eBPF / BCC Tools → [[eBPF可观测性]]
-│   ├── bpftrace → [[bpftrace]]
-│   └── perf + 火焰图 → [[perf]]
+│   ├── eBPF / BCC Tools → eBPF可观测性
+│   ├── bpftrace → bpftrace
+│   └── perf + 火焰图 → perf
 ├── 性能基准
-│   ├── wrk / vegeta (HTTP) → [[压测工具]]
-│   ├── iperf3 (网络) → [[网络测试]]
-│   ├── fio (磁盘 IO) → [[磁盘基准]]
-│   └── pprof (Go) → [[Go性能分析]]
+│   ├── wrk / vegeta (HTTP) → 压测工具
+│   ├── iperf3 (网络) → 网络测试
+│   ├── fio (磁盘 IO) → 磁盘基准
+│   └── pprof (Go) → Go性能分析
 └── 关联主题
-    ├── [[Kubernetes生产排障Runbook]]
-    ├── [[IncidentResponse与RCA]]
-    └── [[可观测性]]
+    ├── Kubernetes生产排障Runbook
+    ├── IncidentResponse与RCA
+    └── 可观测性
 ```
+
+---
+
+[← 上一篇 · eBPF 与内核可观测性](eBPF.md) · [本单元目录](../../CATALOG.md#unit-03) · [下一篇 · TCP 连接与可靠传输 →](../网络/tcp.md)

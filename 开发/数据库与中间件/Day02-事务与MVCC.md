@@ -1,11 +1,31 @@
-## 事务与 MVCC
+# MySQL 事务与 MVCC
 
->
-> **关联主题**：事务是数据库的心脏。[[Day01-索引与B+树]]决定"怎么快速找到数据"，事务决定"怎么安全地读写数据"。隔离级别的实现依赖 MVCC + [[Day03-锁机制]]。undo/redo log 影响 [[Day05-慢查询优化]] 和崩溃恢复。事务的正确使用关联 [[分布式锁]] 和 [[幂等性]] 设计。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 02 课
+
+> **学习目标**　同一行数据在两个事务中为什么可能读到不同版本？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景：事务知识地图](#s01)
+- [02 · ACID 四大特性](#s02)
+- [03 · 四种隔离级别](#s03)
+- [04 · MVCC 核心原理](#s04)
+- [05 · RC vs RR 的 MVCC 差异](#s05)
+- [06 · 幻读问题深度](#s06)
+- [07 · undo log 与 redo log](#s07)
+- [08 · 生产配置建议](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　事务是数据库的心脏。[MySQL 索引与 B+ 树](Day01-索引与B+树.md)决定"怎么快速找到数据"，事务决定"怎么安全地读写数据"。隔离级别的实现依赖 MVCC + [MySQL 锁与并发控制](Day03-锁机制.md)。undo/redo log 影响 [MySQL 慢查询与执行计划](Day05-慢查询优化.md) 和崩溃恢复。事务的正确使用关联 [分布式锁](../分布式系统/分布式锁.md) 和 [幂等性](../分布式系统/幂等性.md) 设计。
 
 ---
 
-### 零、全景：事务知识地图
+<a id="s01"></a>
+
+## 01 · 全景：事务知识地图
 
 ```mermaid
 graph TB
@@ -39,9 +59,11 @@ graph TB
 
 ---
 
-### 一、ACID 四大特性
+<a id="s02"></a>
 
-#### 1. Atomicity（原子性）—— undo log 保证
+## 02 · ACID 四大特性
+
+### Atomicity（原子性）—— undo log 保证
 
 事务中的操作要么全部成功，要么全部回滚。MySQL 通过 **undo log** 实现：每次修改前先记录旧值，回滚时逆向恢复。
 
@@ -52,15 +74,15 @@ UPDATE account SET balance = balance + 100 WHERE user = 'B';  -- undo: balance -
 ROLLBACK;  -- 用 undo log 把 A 的 balance 恢复
 ```
 
-#### 2. Consistency（一致性）—— 约束 + 应用逻辑
+### Consistency（一致性）—— 约束 + 应用逻辑
 
 一致性是**目的**，不是手段。数据库层面通过主键、外键、唯一约束保证；应用层面通过业务逻辑保证。AID 三个特性共同服务于 C。
 
-#### 3. Isolation（隔离性）—— MVCC + 锁
+### Isolation（隔离性）—— MVCC + 锁
 
-多个事务并发执行时互不干扰。InnoDB 通过 **MVCC** 实现快照读的隔离，通过**锁**（[[Day03-锁机制]]）实现当前读的隔离。
+多个事务并发执行时互不干扰。InnoDB 通过 **MVCC** 实现快照读的隔离，通过**锁**（[MySQL 锁与并发控制](Day03-锁机制.md)）实现当前读的隔离。
 
-#### 4. Durability（持久性）—— redo log + WAL
+### Durability（持久性）—— redo log + WAL
 
 事务一旦提交，数据永久保存。InnoDB 采用 **WAL（Write-Ahead Logging）**：先写 redo log，再修改 Buffer Pool。即使崩溃，也能通过 redo log 恢复已提交事务。
 
@@ -83,9 +105,11 @@ graph LR
 
 ---
 
-### 二、四种隔离级别
+<a id="s03"></a>
 
-#### 1. 隔离级别总览
+## 03 · 四种隔离级别
+
+### 隔离级别总览
 
 | 隔离级别 | 脏读 | 不可重复读 | 幻读 | 实现方式 |
 |---------|------|-----------|------|---------|
@@ -102,7 +126,7 @@ SELECT @@transaction_isolation;
 SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 ```
 
-#### 2. 脏读（Dirty Read）—— 读到未提交数据
+### 脏读（Dirty Read）—— 读到未提交数据
 
 一个事务读到另一个事务**尚未提交**的修改。如果那个事务最终回滚了，读到的就是一个"从未存在过"的幽灵值。
 
@@ -119,7 +143,7 @@ ROLLBACK;  -- 事务A 回滚！balance 恢复为 100
 -- 事务B 拿到的 200 从未真正存在过 → 脏读
 ```
 
-#### 3. 不可重复读（Non-Repeatable Read）—— 同一行被改了
+### 不可重复读（Non-Repeatable Read）—— 同一行被改了
 
 同一事务内，两次读同一行结果不同——中间被其他**已提交**事务修改了。
 
@@ -135,7 +159,7 @@ SELECT balance FROM account WHERE id = 1;       -- → 200（不一致！）
 COMMIT;
 ```
 
-#### 4. 幻读（Phantom Read）—— 行数变了
+### 幻读（Phantom Read）—— 行数变了
 
 同一事务内，两次范围查询返回的**行数不同**——其他事务插入了新行。注意区别：不可重复读是"值变了"，幻读是"行数变了"。
 
@@ -153,11 +177,13 @@ COMMIT;
 
 ---
 
-### 三、MVCC 核心原理
+<a id="s04"></a>
+
+## 04 · MVCC 核心原理
 
 MVCC（Multi-Version Concurrency Control）让读操作不加锁，通过版本链 + Read View 实现快照读，大幅提升并发性能。
 
-#### 1. 隐藏列
+### 隐藏列
 
 | 隐藏列 | 大小 | 说明 |
 |--------|------|------|
@@ -165,7 +191,7 @@ MVCC（Multi-Version Concurrency Control）让读操作不加锁，通过版本�
 | **DB_ROLL_PTR** | 7 字节 | 回滚指针，指向 undo log 中该行的上一个版本 |
 | **DB_ROW_ID** | 6 字节 | 隐藏主键（仅在表没有定义主键时自动生成） |
 
-#### 2. undo log 版本链
+### undo log 版本链
 
 每次 UPDATE，InnoDB 把旧版本写入 undo log，通过 DB_ROLL_PTR 串成链表：
 
@@ -191,7 +217,7 @@ graph LR
 - 事务 200：UPDATE name='李四'（'张三' 进入 undo log）
 - 事务 300：UPDATE name='王五'（'李四' 进入 undo log）
 
-#### 3. Read View 结构
+### Read View 结构
 
 | 字段 | 含义 |
 |------|------|
@@ -200,7 +226,7 @@ graph LR
 | **max_trx_id** | 系统下一个将要分配的事务 ID（当前最大事务 ID + 1） |
 | **creator_trx_id** | 创建该 Read View 的事务自身 ID |
 
-#### 4. 可见性判断算法
+### 可见性判断算法
 
 ```mermaid
 graph TD
@@ -226,7 +252,7 @@ graph TD
 
 **四步口诀**：① 自己改的→可见 ② 老事务→可见 ③ 新事务→不可见 ④ 中间地带→查 m_ids
 
-#### 5. 具体示例：三个事务的可见性
+### 具体示例：三个事务的可见性
 
 | 事务 | 事务 ID | 状态 |
 |------|---------|------|
@@ -246,7 +272,9 @@ graph TD
 
 ---
 
-### 四、RC vs RR 的 MVCC 差异
+<a id="s05"></a>
+
+## 05 · RC vs RR 的 MVCC 差异
 
 | 维度 | RC（Read Committed） | RR（Repeatable Read） |
 |------|---------------------|----------------------|
@@ -267,16 +295,18 @@ COMMIT;                                       COMMIT;
 
 ---
 
-### 五、幻读问题深度
+<a id="s06"></a>
 
-#### 1. 快照读 vs 当前读
+## 06 · 幻读问题深度
+
+### 快照读 vs 当前读
 
 | 读取类型 | SQL 示例 | RR 下幻读？ |
 |---------|---------|------------|
 | **快照读** | `SELECT ...` | ❌ MVCC 防住了 |
 | **当前读** | `SELECT ... FOR UPDATE` / `UPDATE` / `INSERT` | ⚠️ 可能 |
 
-#### 2. MVCC 不能完全解决幻读
+### MVCC 不能完全解决幻读
 
 ```sql
 -- RR 隔离级别
@@ -293,7 +323,7 @@ SELECT * FROM account WHERE id=5;               -- → 还是空（快照读）
 SELECT * FROM account WHERE id=5 FOR UPDATE;     -- → 返回 (5, 500)（当前读！）
 ```
 
-#### 3. InnoDB 终极方案：Next-Key Lock
+### InnoDB 终极方案：Next-Key Lock
 
 ```mermaid
 graph LR
@@ -320,9 +350,11 @@ SELECT * FROM account WHERE id > 5 AND id < 12 FOR UPDATE;
 
 ---
 
-### 六、undo log 与 redo log
+<a id="s07"></a>
 
-#### 1. undo log
+## 07 · undo log 与 redo log
+
+### undo log
 
 两大作用：**事务回滚** + **MVCC 版本链**。
 
@@ -343,7 +375,7 @@ UPDATE user SET name = '李四' WHERE id = 1;
 
 **Purge 清理**：当没有 Read View 需要访问某个 undo 版本时，purge 线程清理。**长事务导致 undo log 无法清理 → 磁盘膨胀**。
 
-#### 2. redo log 与 WAL
+### redo log 与 WAL
 
 ```mermaid
 graph TD
@@ -371,7 +403,7 @@ graph TD
 
 > **口诀**：`0`=啥都不管，`1`=每次都刷（最安全），`2`=交给 OS
 
-#### 3. binlog vs redo log
+### binlog vs redo log
 
 | 维度 | **binlog** | **redo log** |
 |------|-----------|-------------|
@@ -380,7 +412,7 @@ graph TD
 | **写入方式** | 追加写入（Append-Only） | 循环写入（Circular Write） |
 | **用途** | 主从复制、Point-in-Time Recovery | Crash Recovery |
 
-#### 4. 两阶段提交（2PC）
+### 两阶段提交（2PC）
 
 ```mermaid
 sequenceDiagram
@@ -404,9 +436,11 @@ sequenceDiagram
 
 ---
 
-### 七、生产配置建议
+<a id="s08"></a>
 
-#### 1. 关键参数
+## 08 · 生产配置建议
+
+### 关键参数
 
 ```sql
 -- 数据安全"双 1 配置"（金融场景必选）
@@ -417,7 +451,7 @@ SET GLOBAL sync_binlog = 1;
 SET GLOBAL innodb_lock_wait_timeout = 50;    -- 行锁等待超时（秒）
 ```
 
-#### 2. 长事务检测
+### 长事务检测
 
 **危害**：undo log 膨胀 + 行锁阻塞连接池耗尽 + 版本链过长查询变慢
 
@@ -440,7 +474,7 @@ LONG_TRX=$(mysql -e "SELECT COUNT(*) FROM information_schema.innodb_trx
   curl -X POST "https://webhook.example.com/alert" -d @-
 ```
 
-#### 3. 最佳实践
+### 最佳实践
 
 | 实践 | 说明 |
 |------|------|
@@ -453,15 +487,21 @@ LONG_TRX=$(mysql -e "SELECT COUNT(*) FROM information_schema.innodb_trx
 
 ---
 
-### 知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 | 本文主题 | 关联知识点 | 关联笔记 | 关系说明 |
 |---------|----------|---------|---------|
-| ACID 原子性 | undo log 回滚机制 | [[Day01-索引与B+树]] | 回滚需通过索引定位原始记录 |
-| ACID 隔离性 | 行锁、Gap Lock、Next-Key Lock | [[Day03-锁机制]] | MVCC 解决快照读，锁解决当前读 |
-| ACID 持久性 | redo log、WAL、fsync | [[Day05-慢查询优化]] | flush 策略影响写入性能 |
-| Read View 可见性 | 版本链、undo log purge | [[Day01-索引与B+树]] | 聚簇索引行含隐藏列 DB_TRX_ID |
-| binlog 两阶段提交 | 主从复制、数据一致性 | [[Day04-高可用与分库分表]] | binlog 是主从复制的基础 |
-| 长事务检测 | 连接池管理、锁等待超时 | [[Day05-慢查询优化]] | 长事务是慢查询和锁超时的常见根因 |
-| 事务正确使用 | 分布式环境的事务边界 | [[分布式锁]] | 跨服务事务需分布式锁协调 |
-| 幂等与事务 | 重试安全、唯一约束 | [[幂等性]] | 事务回滚后重试需保证幂等性 |
+| ACID 原子性 | undo log 回滚机制 | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | 回滚需通过索引定位原始记录 |
+| ACID 隔离性 | 行锁、Gap Lock、Next-Key Lock | [MySQL 锁与并发控制](Day03-锁机制.md) | MVCC 解决快照读，锁解决当前读 |
+| ACID 持久性 | redo log、WAL、fsync | [MySQL 慢查询与执行计划](Day05-慢查询优化.md) | flush 策略影响写入性能 |
+| Read View 可见性 | 版本链、undo log purge | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | 聚簇索引行含隐藏列 DB_TRX_ID |
+| binlog 两阶段提交 | 主从复制、数据一致性 | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) | binlog 是主从复制的基础 |
+| 长事务检测 | 连接池管理、锁等待超时 | [MySQL 慢查询与执行计划](Day05-慢查询优化.md) | 长事务是慢查询和锁超时的常见根因 |
+| 事务正确使用 | 分布式环境的事务边界 | [分布式锁](../分布式系统/分布式锁.md) | 跨服务事务需分布式锁协调 |
+| 幂等与事务 | 重试安全、唯一约束 | [幂等性](../分布式系统/幂等性.md) | 事务回滚后重试需保证幂等性 |
+
+---
+
+[← 上一篇 · MySQL 索引与 B+ 树](Day01-索引与B+树.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · MySQL 锁与并发控制 →](Day03-锁机制.md)

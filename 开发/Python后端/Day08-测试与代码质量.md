@@ -1,9 +1,32 @@
-## 测试与代码质量 —— pytest / mock / 类型检查 / 代码规范
-> **关联主题**：[[Day05-Web框架深度]] · [[Day06-数据库与ORM]] · [[Day07-API设计与认证鉴权]] · [[Day04-并发编程]] · [[Day02-高级OOP与元编程]] · [[CI/CD 流水线]]
+# pytest、Mock 与代码质量
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 08 课
+
+> **学习目标**　如何隔离外部依赖并覆盖失败路径？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · 测试金字塔](#s02)
+- [03 · pytest 核心](#s03)
+- [04 · Mock 与 Patch](#s04)
+- [05 · 测试异步代码](#s05)
+- [06 · 测试覆盖率](#s06)
+- [07 · 类型检查](#s07)
+- [08 · 代码规范工具链](#s08)
+- [09 · 测试最佳实践](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　[FastAPI、Django 与 Flask](Day05-Web框架深度.md) · [Python ORM 与数据库访问](Day06-ORM与数据库交互.md) · [REST API、认证与授权](Day07-API设计与认证鉴权.md) · [Python 线程、进程与 asyncio](Day04-并发编程.md) · [Python 装饰器、描述符与元类](Day02-高级OOP与元编程.md) · [CI/CD 流水线](../../DevOps/CICD/DAG流水线与质量门禁.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -32,12 +55,13 @@ graph TB
     style CICD fill:#d35400,stroke:#a04000,color:#fff
 ```
 
-
 ---
 
-### 一、测试金字塔
+<a id="s02"></a>
 
-#### 1. 三层模型与对比
+## 02 · 测试金字塔
+
+### 三层模型与对比
 
 | 维度 | 单元测试（70%） | 集成测试（20%） | E2E 测试（10%） |
 |------|----------------|----------------|-----------------|
@@ -48,15 +72,17 @@ graph TB
 | **执行频率** | 每次提交 | 每次 PR | 发版前 |
 | **工具** | pytest | pytest + testcontainers | Selenium / Playwright |
 
-#### 2. 反模式
+### 反模式
 
 **冰淇淋模型**：E2E 过多 → 运行慢、反馈迟、维护难。**沙漏模型**：缺集成测试 → 单元通过但模块组合爆炸。
 
 ---
 
-### 二、pytest 核心
+<a id="s03"></a>
 
-#### 1. 测试发现与断言
+## 03 · pytest 核心
+
+### 测试发现与断言
 
 ```python
 # 发现规则：test_*.py / *_test.py 文件，test_ 前缀函数，Test 前缀类（无 __init__）
@@ -72,7 +98,7 @@ def test_division_by_zero():
         1 / 0
 ```
 
-#### 2. 参数化测试
+### 参数化测试
 
 ```python
 @pytest.mark.parametrize("input_val, expected", [
@@ -88,7 +114,7 @@ def test_multiply(x, y):  # 生成 4 个用例
     assert x * y > 0
 ```
 
-#### 3. Fixture 系统（核心！）
+### Fixture 系统（核心！）
 
 ```python
 # ---- 基础 + yield teardown ----
@@ -132,7 +158,7 @@ def reset_env():
 | `conftest.py` | 跨文件共享 | 不需要 import |
 | 依赖注入 | fixture 间互相依赖 | pytest 拓扑排序执行 |
 
-#### 4. 标记与插件
+### 标记与插件
 
 ```python
 @pytest.mark.skip(reason="尚未实现")
@@ -149,7 +175,7 @@ def reset_env():
 | `pytest-mock` | mock 封装 | `mocker` fixture |
 | `pytest-xdist` | 并行执行 | `pytest -n auto` |
 
-#### 5. 完整示例
+### 完整示例
 
 ```python
 # tests/test_user_service.py
@@ -171,9 +197,11 @@ class TestUserService:
 
 ---
 
-### 三、Mock 与 Patch
+<a id="s04"></a>
 
-#### 1. Mock / MagicMock 基础
+## 04 · Mock 与 Patch
+
+### Mock / MagicMock 基础
 
 ```python
 from unittest.mock import Mock, MagicMock
@@ -195,7 +223,7 @@ magic.__len__.return_value = 42
 assert len(magic) == 42  # Mock 做不到
 ```
 
-#### 2. `patch` 三种用法
+### `patch` 三种用法
 
 ```python
 # 装饰器
@@ -216,7 +244,7 @@ try: ...
 finally: patcher.stop()
 ```
 
-#### 3. `where to patch` 原则
+### `where to patch` 原则
 
 ```python
 # order_service.py
@@ -232,7 +260,7 @@ def test_order(MockGW):
 
 > **口诀**：patch 在 **import 后的名字空间**（使用处），而非定义处。
 
-#### 4. pytest-mock 与 AsyncMock
+### pytest-mock 与 AsyncMock
 
 ```python
 # mocker fixture（自动恢复，API 更简洁）
@@ -248,7 +276,7 @@ async def test_async_service():
     mock_fetch.assert_awaited_once()
 ```
 
-#### 5. Mock 实战
+### Mock 实战
 
 ```python
 # Mock 数据库查询
@@ -268,9 +296,11 @@ def test_fetch_weather(mock_get):
 
 ---
 
-### 四、测试异步代码
+<a id="s05"></a>
 
-#### 1. pytest-asyncio + FastAPI 测试
+## 05 · 测试异步代码
+
+### pytest-asyncio + FastAPI 测试
 
 ```python
 # pyproject.toml: asyncio_mode = "auto" 全局启用
@@ -306,7 +336,9 @@ app.dependency_overrides[get_db] = lambda: FakeDBSession()
 
 ---
 
-### 五、测试覆盖率
+<a id="s06"></a>
+
+## 06 · 测试覆盖率
 
 ```bash
 pytest --cov=src --cov-report=term-missing --cov-report=html tests/
@@ -333,9 +365,11 @@ exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]
 
 ---
 
-### 六、类型检查
+<a id="s07"></a>
 
-#### 1. 类型注解与高级类型
+## 07 · 类型检查
+
+### 类型注解与高级类型
 
 ```python
 from typing import Optional, TypeVar, Generic, Protocol, Literal, TypedDict
@@ -360,7 +394,7 @@ class UserDict(TypedDict):
     age: int
 ```
 
-#### 2. mypy 配置
+### mypy 配置
 
 ```toml
 [tool.mypy]
@@ -371,7 +405,7 @@ module = "redis.*"
 ignore_missing_imports = true    # 第三方库缺 stub 时忽略
 ```
 
-#### 3. Pydantic v2：运行时验证
+### Pydantic v2：运行时验证
 
 ```python
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -396,7 +430,7 @@ class CreateUserRequest(BaseModel):
 
 **Pydantic v1 → v2 破坏性变更**：`@validator` → `@field_validator`、`.dict()` → `.model_dump()`、`class Config:` → `model_config = ConfigDict(...)`、核心引擎从纯 Python 改为 **Rust**（5-50x 性能提升）。
 
-#### 4. mypy vs Pydantic
+### mypy vs Pydantic
 
 | 维度 | mypy | Pydantic |
 |------|------|----------|
@@ -408,9 +442,11 @@ class CreateUserRequest(BaseModel):
 
 ---
 
-### 七、代码规范工具链
+<a id="s08"></a>
 
-#### 1. Formatter + Linter
+## 08 · 代码规范工具链
+
+### Formatter + Linter
 
 ```bash
 black src/              # 格式化（零配置风格）
@@ -426,7 +462,7 @@ pylint src/             # 深度检查（更慢但更严格）
 | **自动修复** | ✅ | 部分 | ❌ |
 | **推荐** | **日常首选** | 严格审查 | 被 ruff 替代 |
 
-#### 2. Pre-commit + 统一配置
+### Pre-commit + 统一配置
 
 ```yaml
 # .pre-commit-config.yaml
@@ -458,9 +494,11 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM"]
 
 ---
 
-### 八、测试最佳实践
+<a id="s09"></a>
 
-#### 1. AAA 模式与命名规范
+## 09 · 测试最佳实践
+
+### AAA 模式与命名规范
 
 ```python
 def test_create_user_with_valid_data_returns_user():
@@ -476,7 +514,7 @@ def test_login_with_wrong_password_returns_401(): ...
 def test_calculate_discount_for_vip_applies_20_percent(): ...
 ```
 
-#### 2. Factory Boy + 测试隔离
+### Factory Boy + 测试隔离
 
 ```python
 class UserFactory(factory.Factory):
@@ -491,7 +529,7 @@ users = UserFactory.create_batch(10)  # 批量生成
 
 **隔离原则**：每个测试独立，不依赖执行顺序，不共享可变状态，用 fixture 每次创建新实例。
 
-#### 3. 数据库测试策略
+### 数据库测试策略
 
 ```python
 # 策略一：事务回滚（推荐，速度快）
@@ -514,55 +552,61 @@ def pg_engine():
 
 ---
 
-### 十一、知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 ```
 测试与代码质量
-├── 测试金字塔                       → [[测试策略]]
+├── 测试金字塔                       → 测试策略
 │   ├── 单元测试（70%）              → 函数/类级别，大量 Mock
 │   ├── 集成测试（20%）              → 多模块 + 真实依赖
 │   ├── E2E 测试（10%）              → Selenium / Playwright
 │   └── 反模式                       → 冰淇淋模型 / 沙漏模型
 │
-├── pytest 核心                      → [[pytest 文档]]
+├── pytest 核心                      → pytest 文档
 │   ├── 断言                         → 原生 assert / pytest.raises
 │   ├── 参数化                       → @pytest.mark.parametrize
 │   ├── Fixture 系统                 → scope / yield / conftest.py / autouse
 │   ├── 标记系统                     → skip / xfail / 自定义标记
 │   └── 插件                         → cov / asyncio / mock / xdist
 │
-├── Mock 与 Patch                    → [[unittest.mock]]
+├── Mock 与 Patch                    → unittest.mock
 │   ├── Mock / MagicMock             → return_value / side_effect
 │   ├── patch 三种用法               → 装饰器 / 上下文管理器 / start-stop
 │   ├── where to patch               → 使用处而非定义处
 │   └── AsyncMock                    → 异步函数 mock
 │
-├── 异步测试                         → [[Day04-并发编程]]
+├── 异步测试                         → 并发编程
 │   ├── pytest-asyncio               → @pytest.mark.asyncio
 │   └── FastAPI 测试                 → httpx.AsyncClient + ASGITransport
 │
-├── 覆盖率                           → [[CI/CD 流水线]]
+├── 覆盖率                           → CI/CD 流水线
 │   ├── pytest-cov                   → --cov-fail-under=80
 │   └── 行覆盖 vs 分支覆盖           → branch=true 更严格
 │
-├── 类型检查                         → [[Day02-高级OOP与元编程]]
+├── 类型检查                         → 高级OOP与元编程
 │   ├── mypy                         → 静态分析、编译期
 │   ├── Pydantic v2                  → 运行时验证、Rust 引擎
 │   └── 互补关系                     → 代码 vs 数据
 │
-├── 代码规范                         → [[工程化实践]]
+├── 代码规范                         → 工程化实践
 │   ├── ruff                         → 替代 flake8+isort，Rust 极快
 │   ├── black                        → 不可配置格式化
 │   └── pre-commit                   → Git Hook 自动检查
 │
-├── 最佳实践                         → [[软件工程]]
+├── 最佳实践                         → 软件工程
 │   ├── AAA / Given-When-Then        → 测试结构模式
 │   ├── Factory Boy                  → 测试数据生成
 │   └── 数据库测试                   → 事务回滚 / testcontainers
 │
 └── 关联
-    ├── [[Day05-Web框架深度]]         → FastAPI 测试集成
-    ├── [[Day06-数据库与ORM]]         → 数据库测试策略
-    ├── [[Day07-API设计与认证鉴权]]   → API 端点测试
-    └── [[Day04-并发编程]]            → asyncio 异步测试
+    ├── Web框架深度         → FastAPI 测试集成
+    ├── 数据库与ORM         → 数据库测试策略
+    ├── API设计与认证鉴权   → API 端点测试
+    └── 并发编程            → asyncio 异步测试
 ```
+
+---
+
+[← 上一篇 · REST API、认证与授权](Day07-API设计与认证鉴权.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · Python Web 服务部署与运维 →](Day09-部署与运维.md)

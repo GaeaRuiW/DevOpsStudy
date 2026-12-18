@@ -1,17 +1,33 @@
-## Day 02 - Plan-and-Execute 模式
+# Plan-and-Execute 任务规划
 
-> **Keywords**: Plan-and-Execute, Planning, Dynamic Replanning, Planner-Executor 分离, 并行执行
-> **Prerequisites**: Day01 ReAct 模式, LangGraph 基础概念
-> **Learning Goal**: 掌握 Plan-and-Execute 模式，理解其在复杂多步骤任务中的优势与实现
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [25 Agent 执行循环](../../CATALOG.md#unit-25) · 第 02 课
 
----
+> **学习目标**　执行过程偏离计划时，何时需要重新规划？
 
-### 1. Anthropic Workflow 基础模式
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · Anthropic Workflow 基础模式](#s01)
+- [02 · 为什么需要 Plan-and-Execute（ReAct 的局限性）](#s02)
+- [03 · 核心架构](#s03)
+- [04 · 计划的表示方式](#s04)
+- [05 · 动态重规划 (Dynamic Replanning)](#s05)
+- [06 · 完整 LangGraph 实现](#s06)
+- [07 · Plan-and-Execute vs ReAct 对比](#s07)
+- [08 · 并行执行](#s08)
+- [09 · 2025-2026 趋势](#s09)
+- [10 · 知识图谱总结](#s10)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · Anthropic Workflow 基础模式
 
 > 在进入 Plan-and-Execute 之前，先补充 Anthropic 总结的两种最基础的 Workflow 模式。
 > 它们是所有复杂编排的构建基块——大量生产系统只用这两种就够了。
 
-#### 1.1 Prompt Chaining (提示链)
+### Prompt Chaining (提示链)
 
 **定义**: 将任务分解为**固定的顺序步骤**, 每个 LLM 调用处理上一个的输出。步骤之间可加入程序化**验证门 (Gate)**, 确保中间结果质量。
 
@@ -47,7 +63,7 @@ result = prompt_chain(document, steps)
 
 **典型用例**: 文档翻译流水线 (翻译→审校→格式化), 代码生成→审查→优化
 
-#### 1.2 Routing (路由)
+### Routing (路由)
 
 **定义**: 先用**分类器** (LLM 或规则) 判断输入类型, 然后分发到专门的处理路径。每条路径可以使用不同的提示词甚至不同的模型。
 
@@ -92,9 +108,11 @@ answer = route(user_message, routes)
 
 ---
 
-### 2. 为什么需要 Plan-and-Execute（ReAct 的局限性）
+<a id="s02"></a>
 
-#### 2.1 ReAct 是反应式的
+## 02 · 为什么需要 Plan-and-Execute（ReAct 的局限性）
+
+### ReAct 是反应式的
 
 ReAct 的工作方式是"走一步看一步"——每次只考虑**当前这一步**该做什么，没有全局规划。
 
@@ -113,7 +131,7 @@ Step 6: 重写文章...                   ← 效率低下
 
 > **核心问题**: ReAct 缺少"大局观"，对于需要多步骤协调的复杂任务，效率低、容易遗漏。
 
-#### 2.2 类比理解
+### 类比理解
 
 ```
 ReAct     ≈ 在陌生城市随便走，遇到岔路再想往哪拐
@@ -125,9 +143,11 @@ Plan-Exec 适合: 多步骤报告、数据分析流水线、复杂研究任务
 
 ---
 
-### 3. 核心架构
+<a id="s03"></a>
 
-#### 3.1 三个核心角色
+## 03 · 核心架构
+
+### 三个核心角色
 
 | 角色 | 职责 | 类比 |
 |------|------|------|
@@ -135,7 +155,7 @@ Plan-Exec 适合: 多步骤报告、数据分析流水线、复杂研究任务
 | **Executor (执行者)** | 执行单个步骤 | 工程师完成具体任务 |
 | **Replanner (重规划者)** | 根据执行结果调整计划 | 项目经理根据进展调整 |
 
-#### 3.2 架构 ASCII 图
+### 架构 ASCII 图
 
 ```
   User Query → PLANNER (生成计划)
@@ -165,9 +185,11 @@ Plan-Exec 适合: 多步骤报告、数据分析流水线、复杂研究任务
 
 ---
 
-### 4. 计划的表示方式
+<a id="s04"></a>
 
-#### 4.1 最简方式：步骤列表
+## 04 · 计划的表示方式
+
+### 最简方式：步骤列表
 
 ```python
 plan = [
@@ -179,7 +201,7 @@ plan = [
 ]
 ```
 
-#### 4.2 结构化计划（推荐：Pydantic 模型）
+### 结构化计划（推荐：Pydantic 模型）
 
 ```python
 from pydantic import BaseModel, Field
@@ -201,7 +223,7 @@ class Plan(BaseModel):
     )
 ```
 
-#### 4.3 用 LLM 生成结构化计划
+### 用 LLM 生成结构化计划
 
 ```python
 from openai import OpenAI
@@ -230,7 +252,7 @@ for step in plan.steps:
     print(f"  Step {step.id}: {step.description}{deps}")
 ```
 
-#### 4.4 DAG 表示（支持并行步骤）
+### DAG 表示（支持并行步骤）
 
 ```
                     Step 1 (搜索 React)
@@ -245,9 +267,11 @@ for step in plan.steps:
 
 ---
 
-### 5. 动态重规划 (Dynamic Replanning)
+<a id="s05"></a>
 
-#### 5.1 什么时候需要重规划？
+## 05 · 动态重规划 (Dynamic Replanning)
+
+### 什么时候需要重规划？
 
 | 触发条件 | 示例 | 重规划策略 |
 |----------|------|-----------|
@@ -256,7 +280,7 @@ for step in plan.steps:
 | 计划不合理 | 发现两个步骤可以合并 | 精简计划 |
 | 中间结果改变方向 | 用户需求被更好地理解 | 完全重新规划 |
 
-#### 5.2 重规划代码示例
+### 重规划代码示例
 
 ```python
 class ReplanDecision(BaseModel):
@@ -298,9 +322,11 @@ def should_replan(
 
 ---
 
-### 6. 完整 LangGraph 实现
+<a id="s06"></a>
 
-#### 6.1 状态定义
+## 06 · 完整 LangGraph 实现
+
+### 状态定义
 
 ```python
 from typing import Annotated, TypedDict
@@ -320,7 +346,7 @@ class PlanExecuteState(TypedDict):
     final_response: str | None         # 最终响应
 ```
 
-#### 6.2 各节点实现
+### 各节点实现
 
 ```python
 llm = ChatOpenAI(model="gpt-4o-mini")
@@ -403,7 +429,7 @@ def replanner_node(state: PlanExecuteState) -> dict:
     return {}
 ```
 
-#### 6.3 构建 Graph
+### 构建 Graph
 
 ```python
 def should_end(state: PlanExecuteState) -> str:
@@ -441,7 +467,9 @@ print(result["final_response"])
 
 ---
 
-### 7. Plan-and-Execute vs ReAct 对比
+<a id="s07"></a>
+
+## 07 · Plan-and-Execute vs ReAct 对比
 
 | 维度 | ReAct | Plan-and-Execute |
 |------|-------|------------------|
@@ -459,9 +487,11 @@ print(result["final_response"])
 
 ---
 
-### 8. 并行执行
+<a id="s08"></a>
 
-#### 8.1 识别可并行步骤
+## 08 · 并行执行
+
+### 识别可并行步骤
 
 ```python
 def find_parallel_groups(plan: Plan) -> list[list[PlanStep]]:
@@ -492,7 +522,7 @@ def find_parallel_groups(plan: Plan) -> list[list[PlanStep]]:
 # Group 3: [Step5(撰写博客)]                                        ← 串行
 ```
 
-#### 8.2 LangGraph Send API 实现并行
+### LangGraph Send API 实现并行
 
 ```python
 from langgraph.constants import Send
@@ -516,7 +546,9 @@ def plan_executor_with_parallel(state: PlanExecuteState):
 
 ---
 
-### 9. 2025-2026 趋势
+<a id="s09"></a>
+
+## 09 · 2025-2026 趋势
 
 | 趋势 | 说明 |
 |------|------|
@@ -528,10 +560,12 @@ def plan_executor_with_parallel(state: PlanExecuteState):
 
 ---
 
-### 11. 知识图谱总结
+<a id="s10"></a>
+
+## 10 · 知识图谱总结
 
 ```
-Day 02: Plan-and-Execute 模式
+25.02: Plan-and-Execute 模式
          │
          ├── Anthropic Workflow 基础模式 (新增)
          │     ├── Prompt Chaining → 顺序执行 + 验证门
@@ -554,7 +588,11 @@ Day 02: Plan-and-Execute 模式
          │     └── 并行执行 (≈ Anthropic Parallelization)
          │
          └── 连接
-               ├── ← Day01: ReAct 作为 Executor
-               ├── → Day03: Reflection 检查计划和执行质量
-               └── → Day04: 组合模式 + 生产优化
+               ├── ← 25.01: ReAct 作为 Executor
+               ├── → 25.03: Reflection 检查计划和执行质量
+               └── → 25.04: 组合模式 + 生产优化
 ```
+
+---
+
+[← 上一篇 · ReAct 推理与行动循环](Day01-Agent-Loop基础与ReAct模式.md) · [本单元目录](../../CATALOG.md#unit-25) · [下一篇 · Reflection 与自我修正 →](Day03-Reflection与自我修正循环.md)

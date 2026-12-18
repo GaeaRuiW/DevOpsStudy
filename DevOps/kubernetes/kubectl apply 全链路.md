@@ -1,13 +1,29 @@
-## 全链路引爆 —— kubectl apply -f vllm-deployment.yaml
+# kubectl apply 请求全链路
 
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [06 Kubernetes 控制面与工作负载](../../CATALOG.md#unit-06) · 第 12 课
 
-> **场景设定**：一个 vLLM 大模型推理 Deployment，需要挂载 100GB 模型权重（[[PVC]]），需要 GPU，`replicas: 3`。
+> **学习目标**　从一份清单出发，串起 API Server、控制器、调度器与 kubelet。
+
+<details>
+<summary>本篇目录 · 5 节</summary>
+
+- [01 · 全景架构图](#s01)
+- [02 · 第一阶段：控制面的"决策风暴"](#s02)
+- [03 · 第二阶段：数据面的"落地施工"（CRI / CNI / CSI 铁三角）](#s03)
+- [04 · 第三阶段：服务发现与网络打通](#s04)
+- [05 · 全链路一览表](#s05)
+
+</details>
+
+> **场景设定**：一个 vLLM 大模型推理 Deployment，需要挂载 100GB 模型权重（[PVC](PVC.md)），需要 GPU，`replicas: 3`。
 >
-> **延伸**：生产环境中这个 YAML 通常不是手写的，而是 [[Helm]] Chart 渲染生成——`helm install` 的底层本质就是模板渲染 + 逐个调用 APIServer 创建资源。详见 [[扩展模式与配置管理]]。
+> **延伸**：生产环境中这个 YAML 通常不是手写的，而是 [Helm](Helm.md) Chart 渲染生成——`helm install` 的底层本质就是模板渲染 + 逐个调用 APIServer 创建资源。详见 [扩展模式与配置管理](扩展模式与配置管理.md)。
 
 ---
 
-### 全景架构图
+<a id="s01"></a>
+
+## 01 · 全景架构图
 
 ```mermaid
 graph TB
@@ -64,9 +80,11 @@ graph TB
 
 ---
 
-### 第一阶段：控制面的"决策风暴"
+<a id="s02"></a>
 
-#### ① 敲门与验明正身（APIServer & etcd）
+## 02 · 第一阶段：控制面的"决策风暴"
+
+### ① 敲门与验明正身（APIServer & etcd）
 
 ```mermaid
 sequenceDiagram
@@ -85,11 +103,11 @@ sequenceDiagram
     Note over KC: 此时连容器的影子都还没有！<br/>全是数据库里的状态声明。
 ```
 
-> **关键认知**：`deployment.apps/vllm created` 只意味着期望状态写入了 [[etcd]]，**没有任何容器被创建**。
+> **关键认知**：`deployment.apps/vllm created` 只意味着期望状态写入了 [etcd](etcd.md)，**没有任何容器被创建**。
 
-#### ② - ④ 大管家的疯狂调谐（Controller-Manager）
+### ② - ④ 大管家的疯狂调谐（Controller-Manager）
 
-[[Kube-controller-manager|Controller-Manager]] 通过 [[Kube-APIServer 与 etcd|List-Watch]] 长连接接收到事件，触发两轮 [[控制循环与调度|控制循环]]：
+[Controller-Manager](Kube-controller-manager.md) 通过 [List-Watch](Kube-APIServer%20与%20etcd.md) 长连接接收到事件，触发两轮 [控制循环](控制循环与调度.md)：
 
 ```mermaid
 sequenceDiagram
@@ -112,25 +130,27 @@ sequenceDiagram
 
 此时 3 个 Pod 的 `spec.nodeName` 为空，状态 = **Pending**。
 
-#### ⑤ HR 的精打细算（Scheduler）
+### ⑤ HR 的精打细算（Scheduler）
 
-[[Scheduler]] 抓取到 3 个 `nodeName` 为空的 Pending Pod，执行[[控制循环与调度|两步调度法]]：
+[Scheduler](Scheduler.md) 抓取到 3 个 `nodeName` 为空的 Pending Pod，执行[两步调度法](控制循环与调度.md)：
 
 | 阶段 | 动作 | 本场景关键检查 |
 |------|------|---------------|
-| **Filter** | 一票否决 | 无 GPU 的节点 → 淘汰；内存 < requests → 淘汰；不容忍 GPU [[Taint]] → 淘汰 |
+| **Filter** | 一票否决 | 无 GPU 的节点 → 淘汰；内存 < requests → 淘汰；不容忍 GPU [Taint](Taint.md) → 淘汰 |
 | **Score** | 优中选优 | ImageLocality（已有 vLLM 镜像？）+ LeastAllocated（谁更空闲？） |
 | **Bind** | 写入 etcd | `nodeName: node-a`，Pod 状态仍为 Pending |
 
 ---
 
-### 第二阶段：数据面的"落地施工"（CRI / CNI / CSI 铁三角）
+<a id="s03"></a>
 
-#### ⑥ 包工头接单（Kubelet）
+## 03 · 第二阶段：数据面的"落地施工"（CRI / CNI / CSI 铁三角）
 
-Node-A 上的 [[Kubelet]] 通过 List-Watch 发现："有 3 个 Pod 绑定给我了！" 立即开始在本地筹备。
+### ⑥ 包工头接单（Kubelet）
 
-#### ⑦ 铁三角并发出击
+Node-A 上的 [Kubelet](Kubelet.md) 通过 List-Watch 发现："有 3 个 Pod 绑定给我了！" 立即开始在本地筹备。
+
+### ⑦ 铁三角并发出击
 
 ```mermaid
 graph LR
@@ -151,17 +171,19 @@ graph LR
 
 | 铁三角 | 标准接口 | 本场景动作 | 对应知识点 |
 |--------|---------|-----------|-----------|
-| **存储（CSI）** | Container Storage Interface | 划分 [[PV]] → Attach 网络盘到 Node → Format → Mount 到容器 | [[PVC]]、[[StorageClass]] |
-| **网络（CNI）** | Container Network Interface | 创建 veth pair → 分配 Pod IP → 配置跨节点路由 | [[CNI]]、[[Ingress 与 CNI]] |
-| **运行时（CRI）** | Container Runtime Interface | 拉镜像 → [[containerd]] → shim → nvidia-runtime → [[Namespace]] + [[Cgroup]] → 容器启动 | [[容器运行时]]、[[Docker 镜像与容器生命周期]] |
+| **存储（CSI）** | Container Storage Interface | 划分 [PV](PV.md) → Attach 网络盘到 Node → Format → Mount 到容器 | [PVC](PVC.md)、[StorageClass](StorageClass.md) |
+| **网络（CNI）** | Container Network Interface | 创建 veth pair → 分配 Pod IP → 配置跨节点路由 | [CNI](CNI.md)、[Ingress 与 CNI](Ingress%20与%20CNI.md) |
+| **运行时（CRI）** | Container Runtime Interface | 拉镜像 → [containerd](../容器/containerd.md) → shim → nvidia-runtime → [Namespace](../操作系统/Namespace.md) + [Cgroup](../操作系统/Cgroup.md) → 容器启动 | [容器运行时](../容器/容器运行时.md)、[Docker 镜像与容器生命周期](../容器/Docker%20镜像与容器生命周期.md) |
 
-> **GPU 场景特殊点**：普通容器用 `runc` 作为 OCI 运行时。GPU Pod 使用 **nvidia-container-runtime**（runc 的 wrapper），它在创建容器时自动将宿主机的 NVIDIA 驱动和 GPU 设备文件注入到容器的 [[Namespace]] 中。GPU 的注册与分配由 [[Device Plugin]]（nvidia-device-plugin）负责。
+> **GPU 场景特殊点**：普通容器用 `runc` 作为 OCI 运行时。GPU Pod 使用 **nvidia-container-runtime**（runc 的 wrapper），它在创建容器时自动将宿主机的 NVIDIA 驱动和 GPU 设备文件注入到容器的 [Namespace](../操作系统/Namespace.md) 中。GPU 的注册与分配由 [Device Plugin](Device%20Plugin.md)（nvidia-device-plugin）负责。
 
 ---
 
-### 第三阶段：服务发现与网络打通
+<a id="s04"></a>
 
-#### ⑧ 花名册更新（Readiness Probe + Endpoint Controller）
+## 04 · 第三阶段：服务发现与网络打通
+
+### ⑧ 花名册更新（Readiness Probe + Endpoint Controller）
 
 ```mermaid
 sequenceDiagram
@@ -189,9 +211,9 @@ sequenceDiagram
     Note over EC: 在模型加载完成之前，<br/>没有任何流量会打到这个 Pod
 ```
 
-> **Readiness Probe 的决定性作用**：100GB 模型加载需要约 2 分钟。在此期间 Pod 虽然 Running，但探针返回 503 → Endpoint Controller **不会**把它加入 [[Endpoints]] → 用户不会收到 503 错误。这是 AI 推理服务高可用的第一道防线。
+> **Readiness Probe 的决定性作用**：100GB 模型加载需要约 2 分钟。在此期间 Pod 虽然 Running，但探针返回 503 → Endpoint Controller **不会**把它加入 [Endpoints](Endpoints.md) → 用户不会收到 503 错误。这是 AI 推理服务高可用的第一道防线。
 
-#### ⑨ 流量大门敞开（kube-proxy & Ingress）
+### ⑨ 流量大门敞开（kube-proxy & Ingress）
 
 ```mermaid
 sequenceDiagram
@@ -213,27 +235,33 @@ sequenceDiagram
     VLLM -->> USER: 流式推理响应 (SSE)
 ```
 
-1. [[kube-proxy]] Watch 到 [[Endpoints]] 更新 → 将新 Pod IP 写入 IPVS Hash 表（详见 [[kube-proxy 与内核转发]]）
-2. [[Ingress]] Controller Watch 到 Service 后端变化 → 动态 Reload 路由规则（详见 [[Ingress 与 CNI]]）
-3. 公网请求 → SLB → Ingress → [[Service]] VIP → IPVS DNAT → [[CNI]] 网络 → Pod 容器内 vLLM 进程
+1. [kube-proxy](kube-proxy.md) Watch 到 [Endpoints](Endpoints.md) 更新 → 将新 Pod IP 写入 IPVS Hash 表（详见 [kube-proxy 与内核转发](kube-proxy%20与内核转发.md)）
+2. [Ingress](Ingress.md) Controller Watch 到 Service 后端变化 → 动态 Reload 路由规则（详见 [Ingress 与 CNI](Ingress%20与%20CNI.md)）
+3. 公网请求 → SLB → Ingress → [Service](Service.md) VIP → IPVS DNAT → [CNI](CNI.md) 网络 → Pod 容器内 vLLM 进程
 
 **完美闭环。**
 
 ---
 
-### 全链路一览表
+<a id="s05"></a>
+
+## 05 · 全链路一览表
 
 | 步骤 | 组件 | 动作 | 知识点 |
 |------|------|------|--------|
-| ① | [[Kube-apiserver\|APIServer]] | RBAC → Admission → Validation → 写入 etcd | [[Kube-APIServer 与 etcd]] |
-| ② | [[etcd]] | 持久化 Deployment，revision +1 | [[Kube-APIServer 与 etcd]] |
-| ③ | Deployment Controller | Watch → 创建 ReplicaSet | [[控制循环与调度]] |
-| ④ | ReplicaSet Controller | Watch → 创建 3 个 Pending Pod | [[控制循环与调度]] |
-| ⑤ | [[Scheduler]] | Filter（GPU/资源/污点）→ Score → Bind | [[控制循环与调度]] |
-| ⑥ | [[Kubelet]] | Watch → 接单，开始本地施工 | [[控制循环与调度]] |
-| ⑦a | CSI 插件 | Attach → Format → Mount 100GB PVC | [[PVC]]、[[StorageClass]] |
-| ⑦b | [[CNI]] 插件 | 创建 veth → 分配 IP → BGP 路由 | [[Ingress 与 CNI]] |
-| ⑦c | [[CRI]]（containerd） | 拉镜像 → [[Namespace]] + [[Cgroup]] → nvidia-runtime → 容器启动 | [[容器运行时]] |
-| ⑧ | Readiness Probe + Endpoint Controller | 模型加载完毕 → Ready → Pod IP 写入 [[Endpoints]] | [[Service 与 Endpoints]] |
-| ⑨a | [[kube-proxy]] | Watch Endpoints → IPVS Hash 表更新 | [[kube-proxy 与内核转发]] |
-| ⑨b | [[Ingress]] Controller | Watch Service → nginx.conf Reload | [[Ingress 与 CNI]] |
+| ① | [APIServer](Kube-apiserver.md) | RBAC → Admission → Validation → 写入 etcd | [Kube-APIServer 与 etcd](Kube-APIServer%20与%20etcd.md) |
+| ② | [etcd](etcd.md) | 持久化 Deployment，revision +1 | [Kube-APIServer 与 etcd](Kube-APIServer%20与%20etcd.md) |
+| ③ | Deployment Controller | Watch → 创建 ReplicaSet | [控制循环与调度](控制循环与调度.md) |
+| ④ | ReplicaSet Controller | Watch → 创建 3 个 Pending Pod | [控制循环与调度](控制循环与调度.md) |
+| ⑤ | [Scheduler](Scheduler.md) | Filter（GPU/资源/污点）→ Score → Bind | [控制循环与调度](控制循环与调度.md) |
+| ⑥ | [Kubelet](Kubelet.md) | Watch → 接单，开始本地施工 | [控制循环与调度](控制循环与调度.md) |
+| ⑦a | CSI 插件 | Attach → Format → Mount 100GB PVC | [PVC](PVC.md)、[StorageClass](StorageClass.md) |
+| ⑦b | [CNI](CNI.md) 插件 | 创建 veth → 分配 IP → BGP 路由 | [Ingress 与 CNI](Ingress%20与%20CNI.md) |
+| ⑦c | [CRI](../容器/CRI.md)（containerd） | 拉镜像 → [Namespace](../操作系统/Namespace.md) + [Cgroup](../操作系统/Cgroup.md) → nvidia-runtime → 容器启动 | [容器运行时](../容器/容器运行时.md) |
+| ⑧ | Readiness Probe + Endpoint Controller | 模型加载完毕 → Ready → Pod IP 写入 [Endpoints](Endpoints.md) | [Service 与 Endpoints](Service%20与%20Endpoints.md) |
+| ⑨a | [kube-proxy](kube-proxy.md) | Watch Endpoints → IPVS Hash 表更新 | [kube-proxy 与内核转发](kube-proxy%20与内核转发.md) |
+| ⑨b | [Ingress](Ingress.md) Controller | Watch Service → nginx.conf Reload | [Ingress 与 CNI](Ingress%20与%20CNI.md) |
+
+---
+
+[← 上一篇 · Kubernetes 控制循环与调度流程](控制循环与调度.md) · [本单元目录](../../CATALOG.md#unit-06) · [下一篇 · kube-scheduler 与节点筛选 →](Scheduler.md)

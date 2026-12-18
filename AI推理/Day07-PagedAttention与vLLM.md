@@ -1,14 +1,32 @@
-## PagedAttention 与 vLLM —— 用操作系统的思想管理 KV Cache
+# vLLM 与 PagedAttention
 
-> **关键词**：PagedAttention / 虚拟内存 / 分页 / Block Table / vLLM 架构 / Copy-on-Write / Prefix Sharing
-> **前置知识**：[[Day06-KV Cache与显存管理]]、[[内存管理]]（OS基础笔记）、[[页表]]（OS基础笔记）
-> **和部署的关系**：PagedAttention 是 vLLM 的灵魂。理解它，才能真正理解 vLLM 的行为、参数和日志。
+[首页](../README.md) / [课程目录](../CATALOG.md) / [20 大模型推理原理](../CATALOG.md#unit-20) · 第 07 课
 
----
+> **学习目标**　逻辑块和物理块的映射如何减少显存浪费？
 
-## 一、Day06 留下的问题
+<details>
+<summary>本篇目录 · 12 节</summary>
 
-Day06 搞清楚了 KV Cache 的本质和显存占用，但遗留了一个核心矛盾 —— KV Cache 的内存管理非常棘手：
+- [01 · KV Cache 的显存碎片问题](#s01)
+- [02 · OS 虚拟内存回顾（你已经会的）](#s02)
+- [03 · PagedAttention 的核心思想](#s03)
+- [04 · Block 分配与释放](#s04)
+- [05 · vLLM 的整体架构](#s05)
+- [06 · Scheduler 调度策略](#s06)
+- [07 · Copy-on-Write 与 Beam Search](#s07)
+- [08 · Prefix Caching（Automatic Prefix Caching）](#s08)
+- [09 · vLLM 的 Block 相关参数](#s09)
+- [10 · 实际部署中的 KV Cache 监控](#s10)
+- [11 · PagedAttention 的局限与演进](#s11)
+- [12 · 本章小结](#s12)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · KV Cache 的显存碎片问题
+
+20.06 搞清楚了 KV Cache 的本质和显存占用，但遗留了一个核心矛盾 —— KV Cache 的内存管理非常棘手：
 
 **问题 1：预分配 = 巨大浪费（内部碎片）**
 
@@ -37,17 +55,19 @@ Day06 搞清楚了 KV Cache 的本质和显存占用，但遗留了一个核心�
     --> 需要 600 slots 的新请求放不进去，即使总空闲够用！
 ```
 
-**关键洞察**：这个问题，操作系统几十年前就解决过了。Linux 的物理内存面临完全一样的困境：进程需要连续地址空间，但物理内存会碎片化。解决方案？[[虚拟内存空间|虚拟内存]] + 分页。
+**关键洞察**：这个问题，操作系统几十年前就解决过了。Linux 的物理内存面临完全一样的困境：进程需要连续地址空间，但物理内存会碎片化。解决方案？[虚拟内存](../基础概念/虚拟内存空间.md) + 分页。
 
 vLLM 的核心创新：把同样的思想搬到 GPU 显存的 KV Cache 管理上。
 
 ---
 
-## 二、OS 虚拟内存回顾（你已经会的）
+<a id="s02"></a>
+
+## 02 · OS 虚拟内存回顾（你已经会的）
 
 你已经非常熟悉虚拟内存了。这里只做精炼回顾，建立对照表。
 
-核心要点：虚拟地址空间被切为固定大小的页（4KB），物理内存也切为同样大小的页帧，页表记录虚拟页到物理页帧的映射。按需分配（[[缺页中断]]时才分配物理页帧）。结果：消除外部碎片、最小化内部碎片、进程不需要连续物理内存。
+核心要点：虚拟地址空间被切为固定大小的页（4KB），物理内存也切为同样大小的页帧，页表记录虚拟页到物理页帧的映射。按需分配（[缺页中断](../基础概念/缺页中断.md)时才分配物理页帧）。结果：消除外部碎片、最小化内部碎片、进程不需要连续物理内存。
 
 ```
 进程 A 的虚拟地址空间（连续）        物理内存（不连续）
@@ -76,7 +96,9 @@ vLLM 的作者们问了一个天才的问题：**能不能把同样的思想用�
 
 ---
 
-## 三、PagedAttention 的核心思想
+<a id="s03"></a>
+
+## 03 · PagedAttention 的核心思想
 
 ### 从连续到分页
 
@@ -142,7 +164,9 @@ vLLM 论文报告：KV Cache 显存浪费从 60%-80% 降到不足 4%，同一张
 
 ---
 
-## 四、Block 分配与释放
+<a id="s04"></a>
+
+## 04 · Block 分配与释放
 
 ### 空闲块列表
 
@@ -191,7 +215,9 @@ vLLM 启动时根据 GPU 可用显存计算物理块总数，初始化空闲块�
 
 ---
 
-## 五、vLLM 的整体架构
+<a id="s05"></a>
+
+## 05 · vLLM 的整体架构
 
 ```
     用户请求 (HTTP / gRPC)
@@ -243,7 +269,9 @@ vLLM 启动时根据 GPU 可用显存计算物理块总数，初始化空闲块�
 
 ---
 
-## 六、Scheduler 调度策略
+<a id="s06"></a>
+
+## 06 · Scheduler 调度策略
 
 ### 请求状态流转
 
@@ -311,7 +339,9 @@ vLLM 启动时根据 GPU 可用显存计算物理块总数，初始化空闲块�
 
 ---
 
-## 七、Copy-on-Write 与 Beam Search
+<a id="s07"></a>
+
+## 07 · Copy-on-Write 与 Beam Search
 
 ### 问题：多序列共享前缀
 
@@ -350,7 +380,9 @@ Beam search（beam_width=4）或 parallel sampling 时，多个序列从同一�
 
 ---
 
-## 八、Prefix Caching（Automatic Prefix Caching）
+<a id="s08"></a>
+
+## 08 · Prefix Caching（Automatic Prefix Caching）
 
 ### 问题：重复计算 System Prompt
 
@@ -396,11 +428,13 @@ vLLM 的 APC 基于 block 级别的 hash：
 
 启用方式：`vllm serve <model> --enable-prefix-caching`
 
-限制：只能缓存完整块的前缀。Day10 会看到 SGLang 的 RadixAttention 用 Radix Tree 实现更灵活的前缀匹配。
+限制：只能缓存完整块的前缀。20.10 会看到 SGLang 的 RadixAttention 用 Radix Tree 实现更灵活的前缀匹配。
 
 ---
 
-## 九、vLLM 的 Block 相关参数
+<a id="s09"></a>
+
+## 09 · vLLM 的 Block 相关参数
 
 理解了原理，这些参数就不再是死记硬背了。
 
@@ -468,7 +502,9 @@ vLLM 的 APC 基于 block 级别的 hash：
 
 ---
 
-## 十、实际部署中的 KV Cache 监控
+<a id="s10"></a>
+
+## 10 · 实际部署中的 KV Cache 监控
 
 vLLM 暴露 Prometheus 指标（默认 :8000/metrics），可直接接入你的 Prometheus + Grafana 体系。
 
@@ -516,11 +552,13 @@ vLLM 暴露 Prometheus 指标（默认 :8000/metrics），可直接接入你的 
 
 ---
 
-## 十一、PagedAttention 的局限与演进
+<a id="s11"></a>
+
+## 11 · PagedAttention 的局限与演进
 
 ### 已知局限
 
-1. **间接寻址开销**：通过 Block Table 查物理块位置多一次间接寻址。开销很小（Block Table 能放 GPU L2/shared memory，作用类似 [[TLB]]），但对非常短的序列占比偏大。
+1. **间接寻址开销**：通过 Block Table 查物理块位置多一次间接寻址。开销很小（Block Table 能放 GPU L2/shared memory，作用类似 [TLB](../基础概念/TLB.md)），但对非常短的序列占比偏大。
 
 2. **Block Size 权衡**：太小 -> 块多、管理开销大；太大 -> 内部碎片大、Prefix Caching 粒度粗。默认 16 是 benchmark 选出的平衡点。
 
@@ -531,7 +569,7 @@ vLLM 暴露 Prometheus 指标（默认 :8000/metrics），可直接接入你的 
 ```
     PagedAttention v2:  改进 kernel 实现, 减少间接寻址开销, 对用户透明
 
-    SGLang RadixAttention (Day10):  Radix Tree 管理前缀, 不限 block 对齐,
+    SGLang RadixAttention (20.10):  Radix Tree 管理前缀, 不限 block 对齐,
                                     更灵活的前缀匹配和缓存驱逐
 
     Chunked Prefill:  长 prompt 分块与 decode 交替执行, 减少 TTFT 方差
@@ -539,7 +577,7 @@ vLLM 暴露 Prometheus 指标（默认 :8000/metrics），可直接接入你的 
     FlashAttention vs PagedAttention（互补关系）:
     ┌──────────────────┬──────────────────────────────────────┐
     │ FlashAttention   │ 优化 attention 计算效率               │
-    │ (Day10 详述)     │ 减少 HBM 访问 (SRAM 中分块累加)       │
+    │ (20.10 详述)     │ 减少 HBM 访问 (SRAM 中分块累加)       │
     │                  │ 关注: 单次 attention 怎么算得快        │
     ├──────────────────┼──────────────────────────────────────┤
     │ PagedAttention   │ 优化 KV Cache 内存管理               │
@@ -551,7 +589,9 @@ vLLM 暴露 Prometheus 指标（默认 :8000/metrics），可直接接入你的 
 
 ---
 
-## 十二、本章小结
+<a id="s12"></a>
+
+## 12 · 本章小结
 
 PagedAttention 的核心思想一句话概括：**把 OS 虚拟内存分页机制搬到 GPU 显存的 KV Cache 管理上**。
 
@@ -579,6 +619,6 @@ PagedAttention 的核心思想一句话概括：**把 OS 虚拟内存分页机�
     启用前缀缓存:                  --enable-prefix-caching
 ```
 
-### 下一步：Day08
+---
 
-现在我们理解了 KV Cache 怎么管理（PagedAttention）和 vLLM 的基本架构。Day08 将深入 Continuous Batching —— 引擎怎么把多个请求组成 batch 一起计算，怎么在延迟和吞吐之间找平衡，以及为什么 continuous batching 比 static batching 的吞吐量能高出数倍。
+[← 上一篇 · KV Cache 容量与显存管理](Day06-KV%20Cache与显存管理.md) · [本单元目录](../CATALOG.md#unit-20) · [下一篇 · 连续批处理与请求调度 →](Day08-Continuous%20Batching与调度.md)

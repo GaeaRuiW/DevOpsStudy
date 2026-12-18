@@ -1,16 +1,36 @@
-## Scheduler 打分机制 —— 源码级调度决策剖析
+# 调度器打分与节点选择
 
-> **DevOps 核心知识点**：Scheduler 的 Filter 和 Score 插件有哪些？打分权重怎么配置？怎么写自定义调度插件让 GPU Pod 调度到拓扑最优的节点？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [07 Kubernetes 调度与资源管理](../../CATALOG.md#unit-07) · 第 06 课
+
+> **学习目标**　多个节点都满足要求时，如何比较各项打分及权重？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · Scheduling Framework 架构](#s01)
+- [02 · Filter 阶段（预选）—— 源码级](#s02)
+- [03 · Score 阶段（优选）—— 源码级打分算法](#s03)
+- [04 · NormalizeScore —— 归一化与加权汇总](#s04)
+- [05 · Scheduling Profile —— 自定义调度策略](#s05)
+- [06 · 自定义 Scheduler Plugin 开发](#s06)
+- [07 · AI 算力调度实战](#s07)
+- [08 · 调度全链路映射](#s08)
+
+</details>
+
+> **思考题**　Scheduler 的 Filter 和 Score 插件有哪些？打分权重怎么配置？怎么写自定义调度插件让 GPU Pod 调度到拓扑最优的节点？
 >
-> **前置知识**：本文是 [[控制循环与调度]] Scheduler 章节的深度延伸，聚焦 Scheduling Framework 插件化架构和打分算法源码。
+> **前置知识**：本文是 [控制循环与调度](控制循环与调度.md) Scheduler 章节的深度延伸，聚焦 Scheduling Framework 插件化架构和打分算法源码。
 
 ---
 
-### 一、Scheduling Framework 架构
+<a id="s01"></a>
+
+## 01 · Scheduling Framework 架构
 
 K8s 1.19+ 正式引入 **Scheduling Framework**，将原先铁板一块的调度逻辑重构为**插件化架构**。Scheduler 本身只保留一条调度管线（Pipeline），每个阶段都是一个**扩展点（Extension Point）**，可注册任意数量的插件。
 
-#### 调度周期全景
+### 调度周期全景
 
 ```mermaid
 graph LR
@@ -41,9 +61,9 @@ graph LR
     style BI fill:#d6eaf8,stroke:#2980b9
 ```
 
-> **关键区分**：调度周期是**同步**的（一次只处理一个 Pod），绑定周期是**异步**的（Bind 操作涉及写 [[etcd]]，异步执行避免阻塞后续 Pod 调度）。
+> **关键区分**：调度周期是**同步**的（一次只处理一个 Pod），绑定周期是**异步**的（Bind 操作涉及写 [etcd](etcd.md)，异步执行避免阻塞后续 Pod 调度）。
 
-#### 扩展点一览表
+### 扩展点一览表
 
 | 扩展点 | 阶段 | 作用 | 典型插件 |
 |--------|------|------|----------|
@@ -57,12 +77,14 @@ graph LR
 | **Reserve** | 预留 | 乐观锁定资源（如 PVC），调度失败时 Unreserve 回滚 | VolumeBinding |
 | **Permit** | 准入 | 允许 / 拒绝 / 等待，可实现 **Gang Scheduling** | — （Coscheduling 插件在此实现 WaitOnPermit） |
 | **PreBind** | 绑定前 | 执行绑定前的准备工作（如挂载 Volume） | VolumeBinding |
-| **Bind** | 绑定 | 将 Pod 与 Node 绑定，写入 [[etcd]] | DefaultBinder |
+| **Bind** | 绑定 | 将 Pod 与 Node 绑定，写入 [etcd](etcd.md) | DefaultBinder |
 | **PostBind** | 绑定后 | 绑定成功后的清理/通知 | — |
 
 ---
 
-### 二、Filter 阶段（预选）—— 源码级
+<a id="s02"></a>
+
+## 02 · Filter 阶段（预选）—— 源码级
 
 Filter 阶段的核心逻辑：**遍历所有候选节点，对每个节点依次运行所有 Filter 插件，任意一个返回 Unschedulable 即淘汰该节点。**
 
@@ -82,7 +104,7 @@ func (f *frameworkImpl) RunFilterPlugins(ctx context.Context, state *CycleState,
 }
 ```
 
-#### 核心 Filter 插件详解
+### 核心 Filter 插件详解
 
 | # | 插件名 | 检查内容 | 源码核心逻辑 |
 |---|--------|----------|-------------|
@@ -98,7 +120,9 @@ func (f *frameworkImpl) RunFilterPlugins(ctx context.Context, state *CycleState,
 
 ---
 
-### 三、Score 阶段（优选）—— 源码级打分算法
+<a id="s03"></a>
+
+## 03 · Score 阶段（优选）—— 源码级打分算法
 
 Score 阶段是调度决策的**核心**。Filter 通过的每个节点，都会被所有已启用的 Score 插件打分，最终加权求和选出最优节点。
 
@@ -117,7 +141,7 @@ func (f *frameworkImpl) RunScorePlugins(ctx context.Context, state *CycleState,
 
 ---
 
-#### 1. NodeResourcesBalancedAllocation —— 资源均衡
+### NodeResourcesBalancedAllocation —— 资源均衡
 
 **目标**：选择资源使用最**均衡**的节点——CPU 和 Memory 使用率尽量接近。
 
@@ -143,7 +167,7 @@ score = (1 - variance) * MaxNodeScore   // MaxNodeScore = 100
 
 ---
 
-#### 2. NodeResourcesLeastAllocated（默认策略）—— 最空闲优先
+### NodeResourcesLeastAllocated（默认策略）—— 最空闲优先
 
 **目标**：选择**最空闲**的节点，实现 Spread（分散）策略。
 
@@ -166,7 +190,7 @@ finalScore = (cpuScore * cpuWeight + memScore * memWeight) / (cpuWeight + memWei
 
 ---
 
-#### 3. NodeResourcesMostAllocated —— Bin-Packing（装箱策略）
+### NodeResourcesMostAllocated —— Bin-Packing（装箱策略）
 
 **目标**：选择**最满**的节点，把 Pod 尽量塞满少数节点。
 
@@ -188,7 +212,7 @@ finalScore = (cpuScore * cpuWeight + memScore * memWeight) / (cpuWeight + memWei
 
 ---
 
-#### 4. InterPodAffinity —— Pod 间亲和打分
+### InterPodAffinity —— Pod 间亲和打分
 
 根据 `preferredDuringSchedulingIgnoredDuringExecution` 规则打分：
 
@@ -214,7 +238,7 @@ for _, term := range pod.Spec.Affinity.PodAntiAffinity.PreferredDuringScheduling
 
 ---
 
-#### 5. TaintToleration —— 污点容忍打分
+### TaintToleration —— 污点容忍打分
 
 **目标**：Pod 不 Tolerate 的 Taint 数量越多，分数越低。
 
@@ -230,7 +254,7 @@ score = MaxNodeScore - intolerantTaints
 
 ---
 
-#### 6. ImageLocality —— 镜像本地性
+### ImageLocality —— 镜像本地性
 
 **目标**：如果 Node 上已经拉取过 Pod 需要的镜像 → 加分，省去镜像拉取时间。
 
@@ -257,7 +281,7 @@ score = scaledScore(totalSize, 23*1024*1024, 1000*1024*1024)
 
 ---
 
-#### 7. PodTopologySpread —— 拓扑分散打分
+### PodTopologySpread —— 拓扑分散打分
 
 根据 `topologySpreadConstraints` 中 `whenUnsatisfiable: ScheduleAnyway`（软约束）的规则打分：
 
@@ -274,15 +298,17 @@ score = MaxNodeScore - skew * normalizingFactor
 | zone-b | 2 | skew = 0 | **100** |
 | zone-c | 4 | skew = 2 | 60 |
 
-> 与 [[控制循环与调度]] 中提到的"Pod 分散在不同故障域"呼应，这里是具体的打分逻辑。
+> 与 [控制循环与调度](控制循环与调度.md) 中提到的"Pod 分散在不同故障域"呼应，这里是具体的打分逻辑。
 
 ---
 
-### 四、NormalizeScore —— 归一化与加权汇总
+<a id="s04"></a>
+
+## 04 · NormalizeScore —— 归一化与加权汇总
 
 所有 Score 插件打分完毕后，执行两步操作：
 
-#### Step 1：归一化到 [0, 100]
+### Step 1：归一化到 [0, 100]
 
 每个插件可实现自己的 `NormalizeScore` 方法，将原始分数映射到 `[0, MaxNodeScore]`：
 
@@ -298,13 +324,13 @@ func (pl *MyPlugin) NormalizeScore(ctx context.Context, state *CycleState,
 }
 ```
 
-#### Step 2：加权求和
+### Step 2：加权求和
 
 ```
 finalScore(node) = SUM( pluginScore(node) * pluginWeight ) / SUM( pluginWeight )
 ```
 
-#### 默认权重表
+### 默认权重表
 
 | Score 插件 | 默认权重 | 说明 |
 |-----------|---------|------|
@@ -320,7 +346,9 @@ finalScore(node) = SUM( pluginScore(node) * pluginWeight ) / SUM( pluginWeight )
 
 ---
 
-### 五、Scheduling Profile —— 自定义调度策略
+<a id="s05"></a>
+
+## 05 · Scheduling Profile —— 自定义调度策略
 
 通过 `KubeSchedulerConfiguration` 可以精细控制每个 Profile 的插件组合和权重：
 
@@ -381,9 +409,11 @@ spec:
 
 ---
 
-### 六、自定义 Scheduler Plugin 开发
+<a id="s06"></a>
 
-#### ScorePlugin 接口
+## 06 · 自定义 Scheduler Plugin 开发
+
+### ScorePlugin 接口
 
 ```go
 // pkg/scheduler/framework/interface.go
@@ -402,7 +432,7 @@ type ScoreExtensions interface {
 }
 ```
 
-#### 示例：GPU Topology Aware Scorer
+### 示例：GPU Topology Aware Scorer
 
 **场景**：分布式训练 Pod 请求 8 卡 GPU + RDMA NIC → 优先调度到 GPU 和 NIC 在同一 PCIe/NVLink 拓扑域的节点，最大化卡间通信带宽。
 
@@ -495,14 +525,16 @@ profiles:
 
 ---
 
-### 七、AI 算力调度实战
+<a id="s07"></a>
+
+## 07 · AI 算力调度实战
 
 | 场景 | 调度策略组合 | 关键 Score 插件 & 权重 | 说明 |
 |------|------------|----------------------|------|
 | **AI 训练 Job（多卡）** | Bin-Packing + GPU 拓扑亲和 | `MostAllocated(w=5)` + `GPUTopoScorer(w=10)` + `ImageLocality(w=3)` | 把训练 Pod 塞满少数高配节点，NVLink 拓扑最优，大镜像本地缓存加速 |
 | **AI 推理 Deployment** | Spread + 跨 AZ 高可用 | `LeastAllocated(w=2)` + `PodTopologySpread(w=5)` + `ImageLocality(w=3)` | Pod 分散到不同节点/AZ，单点故障不影响服务 |
 | **混合部署（训练+推理）** | 多 Profile | 训练 Pod → `gpu-scheduler`，推理 Pod → `inference-scheduler` | 不同 `schedulerName` 走不同的插件组合，互不干扰 |
-| **GPU 碎片化问题** | MIG 切片 + 细粒度设备分配 | [[Device Plugin]] 注册 MIG 实例为独立资源（如 `nvidia.com/mig-3g.20gb`） | Scheduler Filter 按 MIG 粒度检查资源，避免整卡浪费 |
+| **GPU 碎片化问题** | MIG 切片 + 细粒度设备分配 | [Device Plugin](Device%20Plugin.md) 注册 MIG 实例为独立资源（如 `nvidia.com/mig-3g.20gb`） | Scheduler Filter 按 MIG 粒度检查资源，避免整卡浪费 |
 | **大规模分布式训练** | Gang Scheduling | Coscheduling 插件在 Permit 阶段实现 `WaitOnPermit`，等所有 Worker Pod 都调度成功后才一起放行 | 避免死锁：Worker-0 在 Node-A，Worker-1 等不到资源 → 全部回滚重调 |
 
 ```mermaid
@@ -541,29 +573,35 @@ graph TB
 
 ---
 
-### 八、调度全链路映射
+<a id="s08"></a>
+
+## 08 · 调度全链路映射
 
 本文在 Obsidian Vault 中与其他笔记的关联关系：
 
 | 关联笔记 | 关联方式 |
 |---------|---------|
-| [[控制循环与调度]] | 本文是其 Scheduler 章节的**源码级延伸**——从"Filter & Score 两步法"下沉到每个插件的算法实现 |
-| [[Device Plugin]] | 设备注册后 Scheduler 才能在 Filter 阶段检查 GPU / RDMA 等扩展资源；自定义 Score 插件读取设备拓扑 Label |
-| [[Operator与CRD]] | 自定义 Operator 可配合自定义 Scheduler 实现 AI 训练任务的全生命周期管理 |
-| [[发布策略与资源管理]] | QoS（Guaranteed / Burstable / BestEffort）影响 Pod 的调度优先级和抢占逻辑 |
-| [[生产运维与集群规划]] | 集群节点池规划（GPU Pool / CPU Pool）直接决定调度策略和 Profile 配置 |
-| [[Cgroup]] | Scheduler 分配的 Request/Limit 最终由 Kubelet 通过 cgroup 落地执行 |
-| [[安全与可观测性]] | Scheduler 的调度延迟、队列长度、插件耗时等指标通过 Prometheus 暴露，是可观测性的重要一环 |
+| [控制循环与调度](控制循环与调度.md) | 本文是其 Scheduler 章节的**源码级延伸**——从"Filter & Score 两步法"下沉到每个插件的算法实现 |
+| [Device Plugin](Device%20Plugin.md) | 设备注册后 Scheduler 才能在 Filter 阶段检查 GPU / RDMA 等扩展资源；自定义 Score 插件读取设备拓扑 Label |
+| [Operator与CRD](Operator与CRD.md) | 自定义 Operator 可配合自定义 Scheduler 实现 AI 训练任务的全生命周期管理 |
+| [发布策略与资源管理](发布策略与资源管理.md) | QoS（Guaranteed / Burstable / BestEffort）影响 Pod 的调度优先级和抢占逻辑 |
+| [生产运维与集群规划](生产运维与集群规划.md) | 集群节点池规划（GPU Pool / CPU Pool）直接决定调度策略和 Profile 配置 |
+| [Cgroup](../操作系统/Cgroup.md) | Scheduler 分配的 Request/Limit 最终由 Kubelet 通过 cgroup 落地执行 |
+| [安全与可观测性](安全与可观测性.md) | Scheduler 的调度延迟、队列长度、插件耗时等指标通过 Prometheus 暴露，是可观测性的重要一环 |
 
 ```mermaid
 graph LR
-    KL["[[控制循环与调度]]<br/>Scheduler 概览"] -->|"源码下沉"| THIS["本文<br/>Scheduler 打分机制"]
-    DP["[[Device Plugin]]<br/>设备注册"] -->|"资源上报"| THIS
-    THIS -->|"Plugin 开发"| OP["[[Operator与CRD]]"]
-    THIS -->|"QoS 影响"| RM["[[发布策略与资源管理]]"]
-    THIS -->|"集群规划"| PLAN["[[生产运维与集群规划]]"]
-    THIS -->|"cgroup 落地"| CG["[[Cgroup]]"]
-    THIS -->|"指标监控"| OB["[[安全与可观测性]]"]
+    KL["控制循环与调度<br/>Scheduler 概览"] -->|"源码下沉"| THIS["本文<br/>Scheduler 打分机制"]
+    DP["Device Plugin<br/>设备注册"] -->|"资源上报"| THIS
+    THIS -->|"Plugin 开发"| OP["Operator与CRD"]
+    THIS -->|"QoS 影响"| RM["发布策略与资源管理"]
+    THIS -->|"集群规划"| PLAN["生产运维与集群规划"]
+    THIS -->|"cgroup 落地"| CG["Cgroup"]
+    THIS -->|"指标监控"| OB["安全与可观测性"]
 
     style THIS fill:#d5f5e3,stroke:#27ae60,stroke-width:3px
 ```
+
+---
+
+[← 上一篇 · Pod 容忍度与污点匹配](Toleration.md) · [本单元目录](../../CATALOG.md#unit-07) · [下一篇 · Device Plugin 与 GPU 分配 →](Device%20Plugin.md)

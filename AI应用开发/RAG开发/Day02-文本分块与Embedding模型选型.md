@@ -1,13 +1,30 @@
-## Day 02 - 文本分块与 Embedding 模型选型
+# 文本分块与嵌入模型选型
 
-> **前置知识**: Day 01 RAG 三阶段 Pipeline、向量基本概念
-> **核心关键词**: Text Chunking、Embedding、语义分块、Matryoshka、向量维度
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [23 RAG 检索与评估](../../CATALOG.md#unit-23) · 第 02 课
 
----
+> **学习目标**　块大小和重叠长度如何影响召回结果？
 
-### 1. 为什么需要分块 (Chunking)？
+<details>
+<summary>本篇目录 · 10 节</summary>
 
-#### 1.1 两个核心原因
+- [01 · 为什么需要分块 (Chunking)？](#s01)
+- [02 · 八种分块策略详解](#s02)
+- [03 · 分块关键参数](#s03)
+- [04 · Embedding 模型基础](#s04)
+- [05 · API Embedding 模型对比 (2025)](#s05)
+- [06 · 开源 Embedding 模型对比 (2025)](#s06)
+- [07 · Embedding 模型选型决策树](#s07)
+- [08 · LangChain 分块策略对比代码](#s08)
+- [09 · Matryoshka Representation Learning (套娃表示学习)](#s09)
+- [10 · 知识地图总结](#s10)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要分块 (Chunking)？
+
+### 两个核心原因
 
 ```
 原因 1: 上下文窗口限制
@@ -29,7 +46,7 @@
 └────────────────────────────────────────────────────┘
 ```
 
-#### 1.2 分块的核心矛盾
+### 分块的核心矛盾
 
 > **Goldilocks Zone（金发姑娘区间）**: 块既不能太大也不能太小
 
@@ -52,9 +69,11 @@
 
 ---
 
-### 2. 八种分块策略详解
+<a id="s02"></a>
 
-#### 2.1 策略一：固定大小分块 (Fixed-Size Chunking)
+## 02 · 八种分块策略详解
+
+### 策略一：固定大小分块 (Fixed-Size Chunking)
 
 > **最简单、最常用的基线方法**
 
@@ -92,7 +111,7 @@ print(f"原文长度: {len(text)}, 分块数: {len(chunks)}")
 | 可预测的块大小           | 不考虑语义边界               |
 | 适合结构化程度低的文本      | 重叠部分浪费存储和计算           |
 
-#### 2.2 策略二：句子级分块 (Sentence-Level Chunking)
+### 策略二：句子级分块 (Sentence-Level Chunking)
 
 ```python
 import re
@@ -122,7 +141,7 @@ def sentence_chunking(text: str, max_sentences: int = 5) -> list[str]:
 | 语义比固定分块更连贯        | 需要可靠的句子分割器（中文较难）     |
 | 适合 FAQ / 法规条款类文档  | 跨段落语义可能被割裂           |
 
-#### 2.3 策略三：语义分块 (Semantic Chunking)
+### 策略三：语义分块 (Semantic Chunking)
 
 > **核心思想**: 计算相邻句子的 Embedding 相似度，相似度骤降处作为分块边界
 
@@ -186,7 +205,7 @@ def semantic_chunking(text: str, threshold: float = 0.75) -> list[str]:
 > 而在多数通用场景中，调优过的固定分块效果相当甚至更好。
 > **结论**: 不要盲目选择语义分块，先用固定分块做基线对比。
 
-#### 2.4 策略四：Late Chunking (Jina AI, 2024)
+### 策略四：Late Chunking (Jina AI, 2024)
 
 > **核心突破**: 先对整个文档做 Embedding（保留全局上下文），再分块
 
@@ -211,7 +230,7 @@ Late Chunking:
 | 速度快                     | 需要长上下文 Embedding 模型     |
 | 任何 Embedding 模型可用      | 需要 Jina 8K+ 上下文模型       |
 
-#### 2.5 策略五：Contextual Retrieval (Anthropic, 2024)
+### 策略五：Contextual Retrieval (Anthropic, 2024)
 
 > **Anthropic 提出**: 用 LLM 为每个 chunk 生成上下文描述前缀
 
@@ -244,7 +263,7 @@ def contextual_chunking(document: str, chunks: list[str]) -> list[str]:
 > **Anthropic 测试结果**: Contextual Retrieval 使检索失败率降低了 49%。
 > 但缺点是需要对每个 chunk 调用 LLM，预处理成本较高。
 
-#### 2.6 策略六：父子文档切分（Parent-Child / Small-to-Big Chunking）
+### 策略六：父子文档切分（Parent-Child / Small-to-Big Chunking）
 
 > **核心思想**: 用小块做精确检索，返回大块给 LLM 保留完整上下文
 
@@ -377,7 +396,7 @@ class ParentChildChunker:
 
 > **对比 Contextual Retrieval**: 父子切分是"检索小块，返回大块"；Contextual Retrieval 是"给小块补充上下文描述"。两者可以组合使用 —— 对 Child 块添加上下文前缀，再用父子检索策略返回 Parent。
 
-#### 2.7 策略七：PIC 方法 (Propositions, Indexing, Context)
+### 策略七：PIC 方法 (Propositions, Indexing, Context)
 
 ```
 Step 1: 将文档拆分为命题 (Propositions)
@@ -394,7 +413,7 @@ Step 3: 检索到命题后，返回命题所在的完整上下文
 > **优势**: 极细粒度检索 + 完整上下文返回，两全其美
 > **劣势**: LLM 拆分命题的成本高，命题数量爆炸
 
-#### 2.8 策略八：RAPTOR（递归抽象树状检索）
+### 策略八：RAPTOR（递归抽象树状检索）
 
 > **论文**: RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval (ICLR 2024)
 > **核心思想**: 不仅索引原文 chunk，还递归聚类→摘要，构建多层抽象树。
@@ -469,9 +488,11 @@ class RaptorIndexer:
 
 ---
 
-### 3. 分块关键参数
+<a id="s03"></a>
 
-#### 3.1 chunk_size 对检索效果的影响
+## 03 · 分块关键参数
+
+### chunk_size 对检索效果的影响
 
 ```
 检索准确率 (Recall@5)
@@ -490,7 +511,7 @@ class RaptorIndexer:
                    256 ~ 512
 ```
 
-#### 3.2 overlap 参数
+### overlap 参数
 
 > **2025 最新研究发现**: overlap 对检索效果的提升 **几乎可以忽略不计**！
 
@@ -509,7 +530,7 @@ class RaptorIndexer:
   - 永远做 A/B 测试验证效果
 ```
 
-#### 3.3 Context Cliff 效应
+### Context Cliff 效应
 
 ```
 当 chunk 超过某个长度后，Embedding 质量会断崖式下降:
@@ -532,9 +553,11 @@ Embedding 质量
 
 ---
 
-### 4. Embedding 模型基础
+<a id="s04"></a>
 
-#### 4.1 什么是 Embedding？
+## 04 · Embedding 模型基础
+
+### 什么是 Embedding？
 
 ```
 文本                  →    高维向量
@@ -561,7 +584,7 @@ Embedding 质量
    语义相似的文本在向量空间中聚集在一起
 ```
 
-#### 4.2 Embedding 模型评估指标
+### Embedding 模型评估指标
 
 | 指标           | 含义                       | 重要性   |
 |--------------|--------------------------|-------|
@@ -574,7 +597,9 @@ Embedding 质量
 
 ---
 
-### 5. API Embedding 模型对比 (2025)
+<a id="s05"></a>
+
+## 05 · API Embedding 模型对比 (2025)
 
 | 模型                       | 维度      | 最大输入     | 中文支持 | 价格 (每M tokens)   | 特点                  |
 |--------------------------|---------|----------|------|------------------|---------------------|
@@ -591,7 +616,9 @@ Embedding 质量
 
 ---
 
-### 6. 开源 Embedding 模型对比 (2025)
+<a id="s06"></a>
+
+## 06 · 开源 Embedding 模型对比 (2025)
 
 | 模型                   | 维度    | 最大输入    | 中文支持 | MTEB 分数 | 特点                      |
 |----------------------|-------|---------|------|---------|-------------------------|
@@ -630,7 +657,9 @@ print(sim_matrix.round(3))
 
 ---
 
-### 7. Embedding 模型选型决策树
+<a id="s07"></a>
+
+## 07 · Embedding 模型选型决策树
 
 ```
 你的场景是什么？
@@ -654,7 +683,9 @@ print(sim_matrix.round(3))
 
 ---
 
-### 8. LangChain 分块策略对比代码
+<a id="s08"></a>
+
+## 08 · LangChain 分块策略对比代码
 
 ```python
 """
@@ -728,7 +759,9 @@ for name, chunks in [
 
 ---
 
-### 9. Matryoshka Representation Learning (套娃表示学习)
+<a id="s09"></a>
+
+## 09 · Matryoshka Representation Learning (套娃表示学习)
 
 > **核心思想**: 训练 Embedding 模型时，让向量的前 N 维也能有效表示语义
 
@@ -783,7 +816,9 @@ print(f"向量维度: {len(vec)}")  # 256
 
 ---
 
-### 11. 知识地图总结
+<a id="s10"></a>
+
+## 10 · 知识地图总结
 
 ```
 文本分块与 Embedding 选型
@@ -813,5 +848,6 @@ print(f"向量维度: {len(vec)}")  # 256
     └── 自建 → BGE-M3 / GTE-Qwen2
 ```
 
-> **下一天预告**: Day 03 将深入向量数据库选型（Pinecone/Weaviate/Qdrant/Milvus 对比）
-> 以及混合检索技术（BM25 + 向量检索 + RRF 融合）。
+---
+
+[← 上一篇 · RAG 检索增强生成流程](Day01-RAG核心架构与演进路线.md) · [本单元目录](../../CATALOG.md#unit-23) · [下一篇 · 向量数据库与混合检索 →](Day03-向量数据库选型与混合检索.md)

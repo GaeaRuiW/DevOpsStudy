@@ -1,11 +1,32 @@
-## MongoDB 文档模型与引擎
+# MongoDB 文档建模与存储引擎
 
->
-> **关联主题**：MongoDB 的索引底层也是 B+ 树，对比见 [[Day01-索引与B+树]]。事务支持对比 MySQL 的 MVCC，见 [[Day02-事务与MVCC]]。副本集高可用类似 MySQL 主从，见 [[Day04-高可用与分库分表]]。分片策略关联 [[CAP与BASE]] 中的分布式理论。MongoDB vs PostgreSQL JSONB 能力见 [[Day12-PostgreSQL与MySQL对比]]。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 11 课
+
+> **学习目标**　什么时候应该把数据嵌入同一文档，什么时候使用引用？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景：MongoDB 知识地图](#s01)
+- [02 · 文档模型](#s02)
+- [03 · WiredTiger 存储引擎](#s03)
+- [04 · 索引](#s04)
+- [05 · 聚合管道（Aggregation Pipeline）](#s05)
+- [06 · 副本集（Replica Set）](#s06)
+- [07 · 分片（Sharding）](#s07)
+- [08 · 事务支持](#s08)
+- [09 · MongoDB vs MySQL 选型](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　MongoDB 的索引底层也是 B+ 树，对比见 [MySQL 索引与 B+ 树](Day01-索引与B+树.md)。事务支持对比 MySQL 的 MVCC，见 [MySQL 事务与 MVCC](Day02-事务与MVCC.md)。副本集高可用类似 MySQL 主从，见 [MySQL 高可用与分库分表](Day04-高可用与分库分表.md)。分片策略关联 [CAP与BASE](../分布式系统/CAP与BASE.md) 中的分布式理论。MongoDB vs PostgreSQL JSONB 能力见 [PostgreSQL 与 MySQL 选型](Day12-PostgreSQL与MySQL对比.md)。
 
 ---
 
-### 零、全景：MongoDB 知识地图
+<a id="s01"></a>
+
+## 01 · 全景：MongoDB 知识地图
 
 ```mermaid
 graph TB
@@ -30,7 +51,7 @@ graph TB
     style VS fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### MongoDB vs RDBMS 概念映射表
+### MongoDB vs RDBMS 概念映射表
 
 | RDBMS 概念 | MongoDB 概念 | 说明 |
 |-----------|-------------|------|
@@ -44,7 +65,7 @@ graph TB
 | **Transaction** | **Multi-Doc Transaction** | 4.0+ 支持 |
 | **Schema** | **Schema Validation（可选）** | 默认无强制 Schema |
 
-#### MongoDB 适用场景图
+### MongoDB 适用场景图
 
 ```mermaid
 graph LR
@@ -68,9 +89,11 @@ graph LR
 
 ---
 
-### 一、文档模型
+<a id="s02"></a>
 
-#### 1. BSON（Binary JSON）
+## 02 · 文档模型
+
+### BSON（Binary JSON）
 
 BSON 是 MongoDB 的底层数据格式，基于 JSON 扩展，支持更丰富的数据类型：
 
@@ -105,7 +128,7 @@ BSON 是 MongoDB 的底层数据格式，基于 JSON 扩展，支持更丰富的
 }
 ```
 
-#### 2. ObjectId 结构
+### ObjectId 结构
 
 ObjectId 是 12 字节的唯一标识符，设计上保证分布式环境下无需中心协调即可全局唯一：
 
@@ -127,8 +150,7 @@ var id = ObjectId("507f1f77bcf86cd799439011");
 id.getTimestamp();  // → ISODate("2012-10-17T20:46:31Z")
 ```
 
-
-#### 3. Schema 灵活性
+### Schema 灵活性
 
 同一 Collection 中，不同文档可以有完全不同的字段：
 
@@ -169,7 +191,7 @@ db.createCollection("users", {
 });
 ```
 
-#### 4. 嵌套文档 vs 引用
+### 嵌套文档 vs 引用
 
 这是 MongoDB Schema 设计的**核心决策点**：
 
@@ -247,11 +269,13 @@ db.orders.aggregate([
 
 ---
 
-### 二、WiredTiger 存储引擎
+<a id="s03"></a>
+
+## 03 · WiredTiger 存储引擎
 
 WiredTiger 从 MongoDB 3.2 起成为默认引擎，取代了早期的 MMAPv1。
 
-#### 1. 核心架构
+### 核心架构
 
 ```mermaid
 graph TB
@@ -271,7 +295,7 @@ graph TB
     style CHECKPOINT fill:#fdebd0,stroke:#e67e22
 ```
 
-#### 2. 文档级并发控制（Document-Level Concurrency）
+### 文档级并发控制（Document-Level Concurrency）
 
 | 引擎 | 锁粒度 | 并发能力 |
 |------|-------|---------|
@@ -280,7 +304,7 @@ graph TB
 
 WiredTiger 使用**乐观并发控制**：多个写操作并发执行，提交时检测冲突，冲突则重试。不同文档的写操作完全不互相阻塞。
 
-#### 3. 数据压缩
+### 数据压缩
 
 | 压缩算法 | 默认使用 | 压缩率 | CPU 开销 | 适用场景 |
 |---------|---------|-------|---------|---------|
@@ -300,7 +324,7 @@ db.createCollection("logs", {
 });
 ```
 
-#### 4. Checkpoint 与 Journal（WAL）
+### Checkpoint 与 Journal（WAL）
 
 **Checkpoint 机制**：
 - 每 **60 秒**或 Journal 累积达 **2GB** 时触发
@@ -333,7 +357,7 @@ sequenceDiagram
     end
 ```
 
-#### 5. Cache 配置
+### Cache 配置
 
 ```bash
 # 默认: max(256MB, (总内存 - 1GB) * 50%)
@@ -348,7 +372,7 @@ db.serverStatus().wiredTiger.cache
 
 > 💡 **生产建议**：WiredTiger Cache 不宜超过物理内存 60%，需预留内存给连接、聚合管道、OS 页缓存。
 
-#### 6. WiredTiger vs MMAPv1 对比
+### WiredTiger vs MMAPv1 对比
 
 | 维度 | **WiredTiger** | **MMAPv1**（已废弃） |
 |------|---------------|-------------------|
@@ -362,9 +386,11 @@ db.serverStatus().wiredTiger.cache
 
 ---
 
-### 三、索引
+<a id="s04"></a>
 
-#### 1. 索引类型全景
+## 04 · 索引
+
+### 索引类型全景
 
 ```mermaid
 graph TB
@@ -389,7 +415,7 @@ graph TB
     style SPECIAL fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 2. 各索引类型详解
+### 各索引类型详解
 
 ```javascript
 // 单字段索引
@@ -440,7 +466,7 @@ db.orders.createIndex(
 );
 ```
 
-#### 3. explain() 分析查询计划
+### explain() 分析查询计划
 
 ```javascript
 db.orders.find({ user_id: "u001", status: "paid" }).explain("executionStats");
@@ -474,7 +500,7 @@ db.orders.find({ user_id: "u001", status: "paid" }).explain("executionStats");
 | **totalDocsExamined** | 扫描文档数 | 覆盖索引时为 0 |
 | **executionTimeMillis** | 执行时间 | 越小越好 |
 
-#### 4. MongoDB 索引 vs MySQL B+ 树索引
+### MongoDB 索引 vs MySQL B+ 树索引
 
 | 维度 | MongoDB 索引 | MySQL InnoDB 索引 |
 |------|-------------|-----------------|
@@ -489,9 +515,11 @@ db.orders.find({ user_id: "u001", status: "paid" }).explain("executionStats");
 
 ---
 
-### 四、聚合管道（Aggregation Pipeline）
+<a id="s05"></a>
 
-#### 1. 管道概念
+## 05 · 聚合管道（Aggregation Pipeline）
+
+### 管道概念
 
 聚合管道将多个处理阶段（Stage）串联起来，文档像流水线一样依次通过每个阶段：
 
@@ -513,7 +541,7 @@ graph LR
     style OUTPUT fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. 常用 Stage 速查
+### 常用 Stage 速查
 
 | Stage | 功能 | 类比 SQL |
 |-------|------|---------|
@@ -528,7 +556,7 @@ graph LR
 | **$addFields** | 添加计算字段 | `SELECT ... AS` |
 | **$count** | 计数 | `COUNT(*)` |
 
-#### 3. 实战示例：统计每个分类的订单数和总金额
+### 实战示例：统计每个分类的订单数和总金额
 
 ```javascript
 // orders 集合结构:
@@ -582,7 +610,7 @@ ORDER BY totalAmount DESC
 LIMIT 10;
 ```
 
-#### 4. $lookup 示例（左外连接）
+### $lookup 示例（左外连接）
 
 ```javascript
 db.orders.aggregate([
@@ -602,7 +630,7 @@ db.orders.aggregate([
 ]);
 ```
 
-#### 5. 聚合管道 vs MapReduce
+### 聚合管道 vs MapReduce
 
 | 维度 | **聚合管道** | **MapReduce** |
 |------|------------|--------------|
@@ -611,7 +639,7 @@ db.orders.aggregate([
 | 灵活性 | ⚠️ 内置操作符覆盖多数场景 | ✅ 任意 JS 逻辑 |
 | 状态 | ✅ **推荐使用** | ❌ **MongoDB 5.0 已废弃** |
 
-#### 6. 聚合管道性能优化
+### 聚合管道性能优化
 
 | 优化策略 | 说明 |
 |---------|------|
@@ -623,9 +651,11 @@ db.orders.aggregate([
 
 ---
 
-### 五、副本集（Replica Set）
+<a id="s06"></a>
 
-#### 1. 架构
+## 06 · 副本集（Replica Set）
+
+### 架构
 
 ```mermaid
 graph TB
@@ -655,14 +685,14 @@ graph TB
 | **Hidden** | 隐藏节点，不接受读请求（备份/报表用） | ✅ |
 | **Delayed** | 延迟同步（防误操作，保留数据快照） | ✅ |
 
-#### 2. 选举机制（Raft-like）
+### 选举机制（Raft-like）
 
 - 选举条件：Primary 不可达（心跳超时 10 秒）
 - 协议：基于 Raft 的改进版，**多数票（majority）**当选
 - 最少节点：**3 个投票成员**（2 个无法达成多数）
 - 选举耗时：通常 **10~12 秒**完成故障转移
 
-#### 3. Oplog（操作日志）
+### Oplog（操作日志）
 
 ```javascript
 // 查看 oplog 状态
@@ -681,7 +711,7 @@ db.oplog.rs.find().sort({ $natural: -1 }).limit(3);
 
 > 💡 Oplog 类似 MySQL 的 binlog，是**幂等的**操作日志（使用 $set 而非相对增量），从节点重放 Oplog 实现数据同步。
 
-#### 4. 读偏好（Read Preference）
+### 读偏好（Read Preference）
 
 | 模式 | 说明 | 适用场景 |
 |------|------|---------|
@@ -691,7 +721,7 @@ db.oplog.rs.find().sort({ $natural: -1 }).limit(3);
 | **secondaryPreferred** | 优先 Secondary | 读多写少 |
 | **nearest** | 网络延迟最低的节点 | 地理分布式部署 |
 
-#### 5. Write Concern（写关注）
+### Write Concern（写关注）
 
 | 配置 | 含义 | 安全性 | 性能 |
 |------|------|-------|------|
@@ -700,7 +730,7 @@ db.oplog.rs.find().sort({ $natural: -1 }).limit(3);
 | `w: all` | 所有节点确认 | ✅ 最安全 | 🐌 最慢 |
 | `j: true` | 写入 Journal 后确认 | ✅ 崩溃安全 | 稍慢 |
 
-#### 6. Read Concern（读关注）
+### Read Concern（读关注）
 
 | 级别 | 含义 | 说明 |
 |------|------|------|
@@ -709,7 +739,7 @@ db.oplog.rs.find().sort({ $natural: -1 }).limit(3);
 | **linearizable** | 线性一致读 | 最强一致性，性能最低 |
 | **snapshot** | 事务快照读 | 4.0+ 事务中使用 |
 
-#### 7. 故障转移流程
+### 故障转移流程
 
 ```mermaid
 sequenceDiagram
@@ -731,9 +761,11 @@ sequenceDiagram
 
 ---
 
-### 六、分片（Sharding）
+<a id="s07"></a>
 
-#### 1. 分片架构
+## 07 · 分片（Sharding）
+
+### 分片架构
 
 ```mermaid
 graph TB
@@ -765,7 +797,7 @@ graph TB
 | **Config Server** | 存储分片元数据（chunk 范围、分片键映射） |
 | **Shard** | 实际数据存储，每个 Shard 是一个副本集 |
 
-#### 2. 分片键选择
+### 分片键选择
 
 分片键一旦设定**不可更改**（MongoDB 5.0 前），选择至关重要：
 
@@ -783,7 +815,7 @@ sh.shardCollection("mydb.orders", { user_id: "hashed" });
 sh.shardCollection("mydb.logs", { createdAt: 1 }); // 反模式！
 ```
 
-#### 3. 分片策略：Hash vs Range
+### 分片策略：Hash vs Range
 
 | 维度 | **Hash 分片** | **Range 分片** |
 |------|-------------|---------------|
@@ -792,14 +824,14 @@ sh.shardCollection("mydb.logs", { createdAt: 1 }); // 反模式！
 | 写入热点 | ✅ 无热点 | ❌ 单调键导致热点 |
 | 适用场景 | 写多、等值查询 | 范围查询、按时间分区 |
 
-#### 4. Chunk 分裂与均衡
+### Chunk 分裂与均衡
 
 - **Chunk**：数据的逻辑分区，默认大小 **128MB**（可配置 1-1024MB）
 - **分裂**：Chunk 增长超过阈值时自动分裂为两个
 - **均衡器（Balancer）**：后台进程，在分片间迁移 Chunk 保持均衡
 - 迁移期间对应用**透明**，但会消耗 I/O 和网络带宽
 
-#### 5. Zone Sharding（地理分区）
+### Zone Sharding（地理分区）
 
 ```javascript
 // 将亚洲数据放在亚洲分片
@@ -821,9 +853,11 @@ sh.addTagRange("mydb.users",
 
 ---
 
-### 七、事务支持
+<a id="s08"></a>
 
-#### 1. 事务演进
+## 08 · 事务支持
+
+### 事务演进
 
 | 版本 | 事务能力 | 说明 |
 |------|---------|------|
@@ -832,7 +866,7 @@ sh.addTagRange("mydb.users",
 | **4.2** | ✅ **分布式事务**（跨分片） | 完整 ACID |
 | **5.0+** | ✅ 增强事务 + 可重试写 | 更成熟稳定 |
 
-#### 2. 事务示例
+### 事务示例
 
 ```javascript
 const session = db.getMongo().startSession();
@@ -868,7 +902,7 @@ try {
 }
 ```
 
-#### 3. 事务限制
+### 事务限制
 
 | 限制 | 说明 |
 |------|------|
@@ -878,7 +912,7 @@ try {
 | **集合操作** | 事务内不能创建/删除集合或索引 |
 | **分片限制** | 跨分片事务涉及两阶段提交，性能开销大 |
 
-#### 4. MongoDB 事务 vs MySQL 事务
+### MongoDB 事务 vs MySQL 事务
 
 | 维度 | **MongoDB** | **MySQL InnoDB** |
 |------|-----------|----------------|
@@ -890,7 +924,7 @@ try {
 | 性能影响 | ⚠️ 事务开销较大 | ✅ 事务高度优化 |
 | **最佳实践** | **尽量通过文档模型避免事务** | **事务是核心编程模型** |
 
-#### 5. 最佳实践
+### 最佳实践
 
 > 💡 **MongoDB 的哲学**：好的文档模型设计可以将绝大多数需要事务的场景转化为单文档操作。只有在确实需要跨集合原子性时才使用多文档事务。
 
@@ -904,9 +938,11 @@ try {
 
 ---
 
-### 八、MongoDB vs MySQL 选型
+<a id="s09"></a>
 
-#### 1. 完整对比表
+## 09 · MongoDB vs MySQL 选型
+
+### 完整对比表
 
 | 维度 | **MongoDB** | **MySQL** |
 |------|-----------|----------|
@@ -925,7 +961,7 @@ try {
 | 社区生态 | ⭐⭐⭐⭐ | ⭐⭐⭐⭐⭐ |
 | 人才储备 | ⚠️ 相对少 | ✅ 最广泛 |
 
-#### 2. 选型决策流程图
+### 选型决策流程图
 
 ```mermaid
 graph TD
@@ -949,7 +985,7 @@ graph TD
     style MONGO3 fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 3. 典型场景推荐
+### 典型场景推荐
 
 | 场景 | 推荐 | 原因 |
 |------|------|------|
@@ -965,26 +1001,28 @@ graph TD
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 天数 | 主题 | 笔记链接 | 与本文关联 |
 |-----|------|---------|-----------|
-| Day 1 | 索引与 B+ 树 | [[Day01-索引与B+树]] | MongoDB 索引底层也是 B+ 树，对比异同 |
-| Day 2 | 事务与 MVCC | [[Day02-事务与MVCC]] | WiredTiger MVCC vs InnoDB undo log |
-| Day 3 | 锁机制 | [[Day03-锁机制]] | MongoDB 文档级乐观锁 vs MySQL 行锁 |
-| Day 4 | 高可用与分库分表 | [[Day04-高可用与分库分表]] | 副本集 vs 主从复制，分片 vs 分库分表 |
-| Day 5 | 慢查询优化 | [[Day05-慢查询优化]] | explain() 分析 vs MySQL EXPLAIN |
-| Day 6 | 数据结构底层实现 | [[Day06-数据结构底层实现]] | Redis 数据模型 vs MongoDB 文档模型 |
-| Day 7 | 持久化与高可用 | [[Day07-持久化与高可用]] | Redis 哨兵 vs MongoDB 副本集选举 |
-| Day 8 | 实战与性能优化 | [[Day08-实战与性能优化]] | 缓存层 Redis + 持久层 MongoDB 配合 |
-| Day 9 | 架构与核心机制 | [[Day09-架构与核心机制]] | Kafka 分区 vs MongoDB 分片 |
-| Day 10 | 生产实战 | [[Day10-生产实战]] | 消息持久化 vs 文档持久化 |
-| Day 11 | **MongoDB 文档模型与引擎** | 📍 当前文档 | — |
-| Day 12 | PostgreSQL 与 MySQL 对比 | [[Day12-PostgreSQL与MySQL对比]] | PG JSONB vs MongoDB BSON |
+| 13.01 | 索引与 B+ 树 | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | MongoDB 索引底层也是 B+ 树，对比异同 |
+| 13.02 | 事务与 MVCC | [MySQL 事务与 MVCC](Day02-事务与MVCC.md) | WiredTiger MVCC vs InnoDB undo log |
+| 13.03 | 锁机制 | [MySQL 锁与并发控制](Day03-锁机制.md) | MongoDB 文档级乐观锁 vs MySQL 行锁 |
+| 13.04 | 高可用与分库分表 | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) | 副本集 vs 主从复制，分片 vs 分库分表 |
+| 13.05 | 慢查询优化 | [MySQL 慢查询与执行计划](Day05-慢查询优化.md) | explain() 分析 vs MySQL EXPLAIN |
+| 13.06 | 数据结构底层实现 | [Redis 数据结构与底层编码](Day06-数据结构底层实现.md) | Redis 数据模型 vs MongoDB 文档模型 |
+| 13.07 | 持久化与高可用 | [Redis 持久化与高可用](Day07-持久化与高可用.md) | Redis 哨兵 vs MongoDB 副本集选举 |
+| 13.08 | 实战与性能优化 | [Redis 性能调优与故障排查](Day08-实战与性能优化.md) | 缓存层 Redis + 持久层 MongoDB 配合 |
+| 13.09 | 架构与核心机制 | [Kafka 分区、副本与消费组](Day09-架构与核心机制.md) | Kafka 分区 vs MongoDB 分片 |
+| 13.10 | 生产实战 | [Kafka 可靠投递与积压处理](Day10-生产实战.md) | 消息持久化 vs 文档持久化 |
+| 13.11 | **MongoDB 文档模型与引擎** | 📍 当前文档 | — |
+| 13.12 | PostgreSQL 与 MySQL 对比 | [PostgreSQL 与 MySQL 选型](Day12-PostgreSQL与MySQL对比.md) | PG JSONB vs MongoDB BSON |
 
 ---
 
-> 📝 **Day 11 学习检查清单**：
+> 📝 **13.11 学习检查清单**：
 > - [ ] 能画出 MongoDB 与 RDBMS 的概念映射表
 > - [ ] 能说清 BSON 相对 JSON 多了哪些数据类型
 > - [ ] 能说出 ObjectId 的三段结构及其设计意图
@@ -996,3 +1034,7 @@ graph TD
 > - [ ] 能说出分片键选择的三原则和一个典型反模式
 > - [ ] 能从三个维度对比 MongoDB 和 MySQL 并给出选型建议
 > - [ ] 能回答"MongoDB 的事务和 MySQL 的事务有什么区别？"
+
+---
+
+[← 上一篇 · Kafka 可靠投递与积压处理](Day10-生产实战.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · PostgreSQL 与 MySQL 选型 →](Day12-PostgreSQL与MySQL对比.md)

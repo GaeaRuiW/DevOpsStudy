@@ -1,12 +1,32 @@
-## 分布式事务与一致性
+# Go 分布式事务与一致性
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 09 课
+
+> **学习目标**　一个跨服务操作只成功了一半，怎样设计补偿？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · CAP 定理与取舍](#s01)
+- [02 · 两阶段提交（2PC）](#s02)
+- [03 · Saga 模式](#s03)
+- [04 · TCC 模式（Try-Confirm-Cancel）](#s04)
+- [05 · Outbox 模式（事务发件箱）](#s05)
+- [06 · 幂等性设计](#s06)
+- [07 · 分布式锁](#s07)
+- [08 · 各模式对比总结](#s08)
+
+</details>
 
 > 在微服务架构下，一个业务操作往往涉及多个服务和数据库，传统的单机事务无法跨服务保证 ACID。**分布式事务**需要在一致性、可用性和分区容错性之间做取舍。本文系统梳理 CAP 理论、2PC/3PC、Saga、TCC、Outbox 等模式，以及幂等性设计和分布式锁的实践。
 >
-> 相关主题：[[Day11-Go数据库操作]] | [[Day12-Go中间件集成]] | [[Day22-微服务通信与服务发现]] | [[分布式锁]]
+> **延伸阅读**　[Go 数据库连接池与事务](Day11-Go数据库操作.md) | [Go 与消息队列、缓存集成](Day12-Go中间件集成.md) | [Go 微服务通信与服务发现](Day22-微服务通信与服务发现.md) | [分布式锁](../分布式系统/分布式锁.md)
 
 ---
 
-### 1. CAP 定理与取舍
+<a id="s01"></a>
+
+## 01 · CAP 定理与取舍
 
 ```mermaid
 graph TD
@@ -28,7 +48,9 @@ graph TD
 
 ---
 
-### 2. 两阶段提交（2PC）
+<a id="s02"></a>
+
+## 02 · 两阶段提交（2PC）
 
 ```mermaid
 sequenceDiagram
@@ -56,7 +78,9 @@ sequenceDiagram
 
 ---
 
-### 3. Saga 模式
+<a id="s03"></a>
+
+## 03 · Saga 模式
 
 ```mermaid
 graph LR
@@ -89,7 +113,7 @@ graph TB
 | 复杂度 | 简单场景适用 | 复杂流程更适合 |
 | 单点风险 | 无 | 协调器需高可用 |
 
-#### Go 实现 Saga 协调器
+### Go 实现 Saga 协调器
 
 ```go
 package saga
@@ -156,7 +180,9 @@ func (s *Saga) compensate(ctx context.Context, executed []int) {
 
 ---
 
-### 4. TCC 模式（Try-Confirm-Cancel）
+<a id="s04"></a>
+
+## 04 · TCC 模式（Try-Confirm-Cancel）
 
 ```mermaid
 sequenceDiagram
@@ -185,7 +211,9 @@ sequenceDiagram
 
 ---
 
-### 5. Outbox 模式（事务发件箱）
+<a id="s05"></a>
+
+## 05 · Outbox 模式（事务发件箱）
 
 ```mermaid
 graph LR
@@ -196,7 +224,7 @@ graph LR
     MQ -->|4.消费| Consumer[下游服务]
 ```
 
-#### Go 实现 Outbox 模式
+### Go 实现 Outbox 模式
 
 ```go
 package outbox
@@ -280,7 +308,9 @@ func PollAndPublish(ctx context.Context, db *sql.DB, publish func(topic string, 
 
 ---
 
-### 6. 幂等性设计
+<a id="s06"></a>
+
+## 06 · 幂等性设计
 
 | 方案 | 实现方式 | 适用场景 |
 |------|---------|---------|
@@ -305,7 +335,9 @@ func CheckIdempotency(ctx context.Context, rdb *redis.Client, requestID string) 
 
 ---
 
-### 7. 分布式锁
+<a id="s07"></a>
+
+## 07 · 分布式锁
 
 ```mermaid
 graph LR
@@ -325,7 +357,7 @@ graph LR
 | etcd | Lease + Txn + Revision 排序 | 强一致，可重入 | 性能低于 Redis |
 | ZooKeeper | 临时有序节点 | 强一致 | 运维复杂 |
 
-#### Go 实现 Redis 分布式锁
+### Go 实现 Redis 分布式锁
 
 ```go
 package lock
@@ -377,7 +409,9 @@ func (l *RedisLock) Unlock(ctx context.Context) error {
 
 ---
 
-### 8. 各模式对比总结
+<a id="s08"></a>
+
+## 08 · 各模式对比总结
 
 | 模式 | 一致性 | 性能 | 侵入性 | 复杂度 | 适用场景 |
 |------|--------|------|--------|--------|---------|
@@ -386,3 +420,7 @@ func (l *RedisLock) Unlock(ctx context.Context) error {
 | Saga | 最终一致 | 高 | 中 | 中 | 长事务、跨多服务流程 |
 | Outbox | 最终一致 | 高 | 低 | 中 | 事件驱动、消息可靠投递 |
 | 本地消息表 | 最终一致 | 高 | 低 | 低 | 简单的跨服务通知 |
+
+---
+
+[← 上一篇 · Go 微服务通信与服务发现](Day22-微服务通信与服务发现.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go 限流、熔断与降级 →](Day24-Go限流熔断降级.md)

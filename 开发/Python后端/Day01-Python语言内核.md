@@ -1,9 +1,14 @@
-## Python 语言内核 —— GIL / 内存管理 / GC / 对象模型
-> **关联主题**：[[Python并发编程]] · [[Python性能优化]] · [[CPython源码解读]] · [[Python数据模型]] · [[操作系统内存管理]]
+# Python 对象模型与内存管理
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 01 课
+
+> **学习目标**　对象引用变化怎样影响生命周期和垃圾回收？
+
+> **延伸阅读**　[Python并发编程](Day04-并发编程.md) · Python性能优化 · CPython源码解读 · Python数据模型 · [操作系统内存管理](../../DevOps/操作系统/内存管理.md)
 
 ---
 
-### 零、全景图
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -47,9 +52,9 @@ graph TB
 
 ---
 
-### 一、GIL 深度剖析
+### GIL 深度剖析
 
-#### 1. GIL 本质
+#### GIL 本质
 
 GIL（Global Interpreter Lock）是 CPython 解释器中的一把**全局互斥锁**，保护的核心对象是 `PyObject.ob_refcnt`——即所有 Python 对象的引用计数字段。
 
@@ -63,7 +68,7 @@ typedef struct _object {
 
 GIL 确保**任意时刻只有一个线程**在执行 Python 字节码。字节码执行循环 `_PyEval_EvalFrameDefault()`（位于 `Python/ceval.c`）在每条字节码执行前都会检查是否需要释放 GIL。
 
-#### 2. GIL 获取/释放机制
+#### GIL 获取/释放机制
 
 Python 3.2 之前采用 **tick-based** 方案（每执行 100 条字节码检查一次），存在严重的线程饥饿问题。3.2+ 由 Antoine Pitrou 重写为 **time-based** 方案：
 
@@ -115,7 +120,7 @@ print(sys.getswitchinterval())  # 默认 0.005 (5ms)
 sys.setswitchinterval(0.001)    # 设置为 1ms（不建议生产使用）
 ```
 
-#### 3. 为什么需要 GIL
+#### 为什么需要 GIL
 
 | 设计考量 | 说明 |
 |---------|------|
@@ -126,7 +131,7 @@ sys.setswitchinterval(0.001)    # 设置为 1ms（不建议生产使用）
 
 > **PEP 703 (Python 3.13+)**：`--disable-gil` 编译选项已实验性引入 free-threaded CPython，使用 biased reference counting + deferred reference counting + per-object locking 替代 GIL。
 
-#### 4. GIL 对多线程的影响
+#### GIL 对多线程的影响
 
 ```python
 import threading
@@ -186,7 +191,7 @@ print(f"IO-bound 多线程: {thread_io:.3f}s")
 # 典型输出：多线程 ≈ 单线程的 50%（IO 期间释放 GIL）
 ```
 
-#### 5. GIL 释放时机
+#### GIL 释放时机
 
 | 场景 | 是否释放 GIL | 说明 |
 |------|-------------|------|
@@ -199,7 +204,7 @@ print(f"IO-bound 多线程: {thread_io:.3f}s")
 | 正则表达式匹配 | ✅ 释放 | `re` 模块 C 实现中释放 |
 | `list.sort()` | ❌ 不释放 | 操作 Python 对象，需要 GIL |
 
-#### 6. 规避 GIL 的策略
+#### 规避 GIL 的策略
 
 ```python
 # 方案 1：multiprocessing — 多进程，每个进程有独立 GIL
@@ -224,9 +229,9 @@ libc = ctypes.CDLL("libc.so.6")
 
 ---
 
-### 二、内存管理架构
+### 内存管理架构
 
-#### 1. 三级内存架构
+#### 三级内存架构
 
 CPython 的内存管理分为三层，源码位于 `Objects/obmalloc.c`：
 
@@ -266,7 +271,7 @@ graph TB
     style MALLOC fill:#e74c3c,stroke:#c0392b,color:#fff
 ```
 
-#### 2. pymalloc 细节：Arena → Pool → Block
+#### pymalloc 细节：Arena → Pool → Block
 
 ```
 Arena (256 KB)            — 通过 mmap 向 OS 申请
@@ -296,7 +301,7 @@ Arena (256 KB)            — 通过 mmap 向 OS 申请
 | `used` | 部分 block 已分配 | `usedpools[size_class_index]` |
 | `empty` | 所有 block 空闲 | Arena 的 `freepools` 链表 |
 
-#### 3. 内存检测工具
+#### 内存检测工具
 
 ```python
 import sys
@@ -335,7 +340,7 @@ print(f"峰值内存: {peak / 1024:.1f} KB")
 tracemalloc.stop()
 ```
 
-#### 4. 内存碎片与归还问题
+#### 内存碎片与归还问题
 
 **关键结论**：CPython 的 pymalloc **几乎不会将内存归还给操作系统**。
 
@@ -362,9 +367,9 @@ print(f"释放后 RSS: {process.memory_info().rss / 1024**2:.1f} MB")
 
 ---
 
-### 三、垃圾回收机制
+### 垃圾回收机制
 
-#### 1. 主要机制：引用计数
+#### 主要机制：引用计数
 
 每个 `PyObject` 头部都有 `ob_refcnt` 字段，CPython 通过 `Py_INCREF` / `Py_DECREF` 宏实时维护：
 
@@ -418,7 +423,7 @@ print(sys.getrefcount(a))  # 3
 | 内存占用可预测 | 多线程需要 GIL 保护 |
 | 无需额外 GC 暂停 | `ob_refcnt` 占用 8 字节 / 对象 |
 
-#### 2. 循环引用问题
+#### 循环引用问题
 
 ```python
 import gc
@@ -444,7 +449,7 @@ collected = gc.collect()
 print(f"回收了 {collected} 个对象")
 ```
 
-#### 3. 辅助机制：分代回收
+#### 辅助机制：分代回收
 
 CPython 的分代 GC 位于 `Modules/gcmodule.c`，采用**三代回收 + 标记-清除**算法：
 
@@ -509,7 +514,7 @@ gc.disable()
 # 仅在需要时手动 gc.collect()
 ```
 
-#### 4. `__del__` 析构器陷阱
+#### `__del__` 析构器陷阱
 
 ```python
 import gc
@@ -534,7 +539,7 @@ del a, b
 gc.collect()
 ```
 
-#### 5. `weakref`：打破循环引用
+#### `weakref`：打破循环引用
 
 ```python
 import weakref
@@ -579,7 +584,7 @@ def get_or_create(key):
     return obj
 ```
 
-#### 6. 引用计数 vs 分代 GC 对比
+#### 引用计数 vs 分代 GC 对比
 
 | 对比维度 | 引用计数 | 分代 GC |
 |---------|---------|---------|
@@ -593,9 +598,9 @@ def get_or_create(key):
 
 ---
 
-### 四、对象模型
+### 对象模型
 
-#### 1. PyObject 与 PyVarObject
+#### PyObject 与 PyVarObject
 
 所有 Python 对象在 C 层面都是 `PyObject` 的扩展，定义在 `Include/object.h`：
 
@@ -626,7 +631,7 @@ print(sys.getsizeof((1,)))      # 48 = 24 + 8(1个指针) + 填充
 print(sys.getsizeof((1,2)))     # 56 = 24 + 16(2个指针) + 填充
 ```
 
-#### 2. 万物皆对象
+#### 万物皆对象
 
 ```python
 # Python 中一切皆对象
@@ -643,7 +648,7 @@ print(type.__bases__)             # (<class 'object'>,)
 print(object.__bases__)           # ()  — object 没有基类
 ```
 
-#### 3. type 与 object 的元循环
+#### type 与 object 的元循环
 
 ```mermaid
 graph TB
@@ -673,7 +678,7 @@ graph TB
 
 > 这是 CPython 中的一个**自举（bootstrap）设计**：`type` 和 `object` 在 C 层面同时初始化，打破了"先有鸡还是先有蛋"的问题。
 
-#### 4. 属性查找顺序（MRO）
+#### 属性查找顺序（MRO）
 
 ```python
 class A:
@@ -697,9 +702,9 @@ print(D.x)  # "C" — 按 MRO 顺序: D → B → C(找到!)
 
 ---
 
-### 五、可变 vs 不可变 与 深浅拷贝
+### 可变 vs 不可变 与 深浅拷贝
 
-#### 1. 可变性分类
+#### 可变性分类
 
 | 类型 | 可变性 | 底层结构 | 哈希 |
 |------|--------|---------|------|
@@ -714,7 +719,7 @@ print(D.x)  # "C" — 按 MRO 顺序: D → B → C(找到!)
 | `set` | 可变 | 哈希表 | ❌ |
 | `bytearray` | 可变 | 可变字节数组 | ❌ |
 
-#### 2. `is` vs `==` 与缓存机制
+#### `is` vs `==` 与缓存机制
 
 ```python
 # ─── 小整数缓存：-5 ~ 256 ───
@@ -743,7 +748,7 @@ s6 = sys.intern("hello world!")
 print(s5 is s6)  # True
 ```
 
-#### 3. 深拷贝 vs 浅拷贝
+#### 深拷贝 vs 浅拷贝
 
 ```python
 import copy
@@ -774,7 +779,7 @@ d = copy.copy(lst)   # copy.copy()
 # 以上四种全部是浅拷贝
 ```
 
-#### 4. 可变默认参数陷阱
+#### 可变默认参数陷阱
 
 ```python
 # ❌ 经典 Bug：可变默认参数
@@ -797,9 +802,9 @@ def append_to_fixed(element, target=None):
 
 ---
 
-### 六、`__slots__` 与内存优化
+### `__slots__` 与内存优化
 
-#### 1. 默认 `__dict__` 的开销
+#### 默认 `__dict__` 的开销
 
 每个 Python 实例默认拥有 `__dict__`（一个哈希表），用于存储实例属性：
 
@@ -818,7 +823,7 @@ print(sys.getsizeof(p.__dict__))    # 104 bytes (dict 开销)
 # 总计：~152 bytes / 实例
 ```
 
-#### 2. `__slots__` 优化
+#### `__slots__` 优化
 
 ```python
 import sys
@@ -861,7 +866,7 @@ snapshot2 = tracemalloc.take_snapshot()
 # Regular: ~20 MB vs Slotted: ~8 MB（约 60% 节省）
 ```
 
-#### 3. `__slots__` 注意事项
+#### `__slots__` 注意事项
 
 | 特性 | 有 `__slots__` | 无 `__slots__` |
 |------|---------------|----------------|
@@ -896,7 +901,7 @@ f.z = 3      # 存在 __dict__ 中
 
 ---
 
-### 七、CPython vs 其他实现
+### CPython vs 其他实现
 
 | 对比维度 | CPython | PyPy | Jython | GraalPython | Cython |
 |---------|---------|------|--------|------------|--------|
@@ -917,23 +922,23 @@ print(platform.python_implementation())  # CPython / PyPy / Jython / ...
 
 ---
 
-### 十、知识地图
+### 知识地图
 
 ```
 Python 语言内核
-├── GIL [[Python GIL 详解]]
+├── GIL Python GIL 详解
 │   ├── 本质：CPython 全局互斥锁 (ceval_gil.c)
 │   ├── 保护目标：ob_refcnt 线程安全
 │   ├── 切换机制：5ms time-based (3.2+)
 │   ├── 释放时机：IO / C 扩展 / sleep
-│   ├── 规避策略 → [[Python并发编程]]
+│   ├── 规避策略 → Python并发编程
 │   │   ├── multiprocessing
 │   │   ├── ProcessPoolExecutor
 │   │   ├── C 扩展 + Py_BEGIN_ALLOW_THREADS
 │   │   └── PEP 703 free-threaded (3.13+)
 │   └── 常见误解：GIL ≠ threading.Lock
 │
-├── 内存管理 [[CPython 内存管理]]
+├── 内存管理 CPython 内存管理
 │   ├── Layer 1: OS malloc / mmap
 │   ├── Layer 2: pymalloc (obmalloc.c)
 │   │   ├── Arena (256KB)
@@ -943,12 +948,12 @@ Python 语言内核
 │   │   ├── int / float 自由链表
 │   │   └── tuple 自由链表
 │   ├── 内存碎片与归还问题
-│   └── 诊断工具 → [[Python性能优化]]
+│   └── 诊断工具 → Python性能优化
 │       ├── sys.getsizeof()
 │       ├── tracemalloc
 │       └── memory_profiler
 │
-├── 垃圾回收 [[Python GC 机制]]
+├── 垃圾回收 Python GC 机制
 │   ├── 引用计数 (ob_refcnt)
 │   │   ├── Py_INCREF / Py_DECREF
 │   │   └── 即时释放，零停顿
@@ -960,15 +965,15 @@ Python 语言内核
 │   ├── __del__ 陷阱 (PEP 442)
 │   └── 实战：Instagram gc.disable() 优化
 │
-├── 对象模型 [[Python数据模型]]
+├── 对象模型 Python数据模型
 │   ├── PyObject: ob_refcnt + ob_type
 │   ├── PyVarObject: + ob_size
 │   ├── 万物皆对象
 │   ├── type/object 元循环
-│   ├── MRO (C3 线性化) → [[Python OOP]]
-│   └── 描述符协议 → [[Python描述符]]
+│   ├── MRO (C3 线性化) → Python OOP
+│   └── 描述符协议 → Python描述符
 │
-├── 可变 vs 不可变 [[Python类型系统]]
+├── 可变 vs 不可变 Python类型系统
 │   ├── 不可变：int/str/tuple/frozenset/bytes
 │   ├── 可变：list/dict/set/bytearray
 │   ├── is vs == (identity vs equality)
@@ -976,12 +981,12 @@ Python 语言内核
 │   ├── 字符串驻留 (intern)
 │   └── 深浅拷贝 → copy.copy / copy.deepcopy
 │
-├── __slots__ 优化 [[Python性能优化]]
+├── __slots__ 优化 Python性能优化
 │   ├── 替代 __dict__ → 内存节省 40-60%
 │   ├── 限制：无动态属性
 │   └── 继承注意事项
 │
-└── CPython vs 其他实现 [[Python解释器对比]]
+└── CPython vs 其他实现 Python解释器对比
     ├── PyPy: JIT, RPython
     ├── Jython: JVM, 无 GIL
     ├── GraalPython: 多语言互操作
@@ -990,9 +995,9 @@ Python 语言内核
 
 ---
 
-## 六、Python 实用高频要点
+## 02 · Python 实用高频要点
 
-### 6.1 列表推导式 / 生成器表达式 / 字典推导式
+### 列表推导式 / 生成器表达式 / 字典推导式
 
 #### 基础语法与性能对比
 
@@ -1060,7 +1065,7 @@ gen = (x for x in range(100))
 # print(gen[50])    # ❌ TypeError: 'generator' object is not subscriptable
 ```
 
-### 6.2 常用内置函数（手写 + 原理）
+### 常用内置函数（手写 + 原理）
 
 #### map / filter / reduce
 
@@ -1150,7 +1155,7 @@ print(isinstance(d, Animal))  # True  ← 考虑继承！
 # 建议：优先用 isinstance，type 仅在需要精确类型时使用
 ```
 
-### 6.3 Python 3.10+ 新特性速览
+### Python 3.10+ 新特性速览
 
 #### Python 3.10：结构化模式匹配（match/case）
 
@@ -1210,7 +1215,7 @@ class Stack[T]:
 
 ---
 
-### 6.4 Python 常见陷阱
+### Python 常见陷阱
 
 #### 可变默认参数陷阱
 
@@ -1283,3 +1288,7 @@ print(t)  # ([1, 2, 5], [3, 4]) ← 列表被修改了！
 # 原因：t[0] += [5] = t[0].__iadd__([5]) 先执行（成功），t[0] = temp 再执行（失败）
 # ✅ 避免：显式使用 t[0].extend([5])
 ```
+
+---
+
+[← 学习路线](../../README.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · Python 装饰器、描述符与元类 →](Day02-高级OOP与元编程.md)

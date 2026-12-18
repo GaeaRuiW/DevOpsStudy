@@ -1,14 +1,36 @@
-## 千万级 Metrics 存储架构 —— Thanos / VictoriaMetrics 生产选型
+# Thanos 与 VictoriaMetrics 选型
 
-> **DevOps 核心知识点**： Prometheus 扛不住了怎么办？一年前的监控数据还能秒级查询吗？多集群监控怎么统一看？Thanos 和 VictoriaMetrics 怎么选？降采样是什么原理？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [11 可观测性与可靠性](../../CATALOG.md#unit-11) · 第 03 课
+
+> **学习目标**　按写入规模、长期存储和查询需求选择指标架构。
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 单 Prometheus 的天花板](#s01)
+- [02 · Thanos 架构六大组件](#s02)
+- [03 · 对象存储集成](#s03)
+- [04 · 降采样 Downsampling](#s04)
+- [05 · VictoriaMetrics 架构](#s05)
+- [06 · Thanos vs VictoriaMetrics 十维对比](#s06)
+- [07 · 跨集群联邦查询](#s07)
+- [08 · 生产部署最佳实践](#s08)
+- [09 · 生产规模参考](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **思考题**　Prometheus 扛不住了怎么办？一年前的监控数据还能秒级查询吗？多集群监控怎么统一看？Thanos 和 VictoriaMetrics 怎么选？降采样是什么原理？
 >
-> **前置知识**：[[安全与可观测性]]（Day 22 Prometheus 基础）、[[SLO与PromQL深度]]（Day 28 PromQL 高级用法）、[[分布式追踪与日志架构]]（可观测性三大信号总览）
+> **前置知识**：[安全与可观测性](../kubernetes/安全与可观测性.md)（09.08 Prometheus 基础）、[SLO与PromQL深度](SLO与PromQL深度.md)（11.01 PromQL 高级用法）、[分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md)（可观测性三大信号总览）
 
 ---
 
-### 一、单 Prometheus 的天花板
+<a id="s01"></a>
 
-#### 1. 五大瓶颈一次看清
+## 01 · 单 Prometheus 的天花板
+
+### 五大瓶颈一次看清
 
 Prometheus 是监控领域的事实标准，但它本质上是一个**单机时序数据库**——当规模超过一定阈值，五大瓶颈同时爆发：
 
@@ -22,7 +44,7 @@ Prometheus 是监控领域的事实标准，但它本质上是一个**单机时�
 
 > **一句话**：单 Prometheus 是"单机英雄"，扛得住中小规模，但面对千万级时间序列、跨集群、长期存储需求时，它需要一个"联邦军团"来增援。
 
-#### 2. 痛点全景图
+### 痛点全景图
 
 ```mermaid
 graph TB
@@ -52,15 +74,17 @@ graph TB
 
 ---
 
-### 二、Thanos 架构六大组件
+<a id="s02"></a>
 
-#### 1. 为什么是 Thanos？
+## 02 · Thanos 架构六大组件
+
+### 为什么是 Thanos？
 
 Thanos 不是替换 Prometheus，而是**增强 Prometheus**。它在 Prometheus 外围包了一层分布式架构，把本地 TSDB Block 上传到对象存储，实现**无限期保留 + 跨集群查询 + 高可用**。
 
 > **一句话**：Thanos = Prometheus 的"外挂存储 + 全局查询层"，让 Prometheus 从单机英雄变成分布式联邦军团。
 
-#### 2. 六大组件详解
+### 六大组件详解
 
 | 组件 | 部署方式 | 核心职责 | 关键特点 |
 |------|---------|---------|---------|
@@ -71,7 +95,7 @@ Thanos 不是替换 Prometheus，而是**增强 Prometheus**。它在 Prometheus
 | **Query** | Deployment（多副本） | 全局查询入口，扇出到所有 StoreAPI，合并去重 | 兼容 PromQL，对 Grafana 透明 |
 | **Query Frontend** | Deployment | 查询拆分（按时间分片）+ 结果缓存 | Redis/Memcached 缓存热查询 |
 
-#### 3. 完整架构图
+### 完整架构图
 
 ```mermaid
 graph TB
@@ -118,7 +142,7 @@ graph TB
     style CLUSTER_B fill:#fdebd0,stroke:#e67e22
 ```
 
-#### 4. 数据流全链路
+### 数据流全链路
 
 ```
 Prometheus 采集 → 写入本地 TSDB → Sidecar 上传 Block 到 S3
@@ -130,9 +154,11 @@ Prometheus 采集 → 写入本地 TSDB → Sidecar 上传 Block 到 S3
 
 ---
 
-### 三、对象存储集成
+<a id="s03"></a>
 
-#### 1. TSDB Block 格式
+## 03 · 对象存储集成
+
+### TSDB Block 格式
 
 Prometheus TSDB 每 2 小时生成一个 Block，结构如下：
 
@@ -145,7 +171,7 @@ block-ulid/
 └── tombstones       # 删除标记
 ```
 
-#### 2. 对象存储配置示例
+### 对象存储配置示例
 
 ```yaml
 # thanos-objstore-config.yaml
@@ -168,13 +194,15 @@ config:
 
 ---
 
-### 四、降采样 Downsampling
+<a id="s04"></a>
 
-#### 1. 为什么需要降采样？
+## 04 · 降采样 Downsampling
+
+### 为什么需要降采样？
 
 查询一年前的数据，你真的需要 5 秒精度吗？不需要。人眼在 Grafana 上看一年趋势图时，5 秒和 1 小时精度在视觉上毫无差别——但查询量相差 **720 倍**。
 
-#### 2. 三级精度
+### 三级精度
 
 ```mermaid
 graph LR
@@ -204,7 +232,7 @@ graph LR
 | **5min** | 每 5 分钟 min/max/sum/count | 180 天 | Raw 的 1/20 | 近半年趋势、周报月报 |
 | **1h** | 每 1 小时 min/max/sum/count | 2 年+ | Raw 的 1/240 | 年度容量规划、长期趋势 |
 
-#### 3. Compactor 保留策略配置
+### Compactor 保留策略配置
 
 ```yaml
 # Thanos Compactor 启动参数
@@ -224,22 +252,24 @@ args:
 
 ---
 
-### 五、VictoriaMetrics 架构
+<a id="s05"></a>
 
-#### 1. 为什么要看 VictoriaMetrics？
+## 05 · VictoriaMetrics 架构
+
+### 为什么要看 VictoriaMetrics？
 
 Thanos 强大但组件多（六件套），运维复杂度高。VictoriaMetrics（简称 VM）走的是另一条路——**极简架构 + 极致性能**。
 
 > **一句话**：VictoriaMetrics = "一个二进制就能替代 Prometheus + Thanos"的暴力美学。
 
-#### 2. 单机版 vs 集群版
+### 单机版 vs 集群版
 
 | 版本 | 部署方式 | 适用规模 | 组件数 |
 |------|---------|---------|-------|
 | **单机版** | 单个二进制 / 单 Pod | < 1000 万活跃时间序列 | 1 个 |
 | **集群版** | vminsert + vmstorage + vmselect | 千万~亿级时间序列 | 3 类 |
 
-#### 3. 集群版三组件架构
+### 集群版三组件架构
 
 ```mermaid
 graph TB
@@ -300,7 +330,7 @@ graph TB
 | **vmstorage** | 持久化存储时间序列数据 | StatefulSet + PVC | 有状态，扩容需 rebalance |
 | **vmselect** | 接收查询请求，扇出到所有 vmstorage，合并结果 | 水平扩展 Deployment | 无状态，兼容 PromQL |
 
-#### 4. 核心优势
+### 核心优势
 
 | 特性 | 说明 |
 |------|------|
@@ -310,7 +340,7 @@ graph TB
 | **运维友好** | 无外部依赖（不需要对象存储） |
 | **多租户** | vmstorage 原生 `accountID` 租户隔离 |
 
-#### 5. 集群版部署核心配置
+### 集群版部署核心配置
 
 ```yaml
 # vmstorage StatefulSet 核心参数
@@ -354,7 +384,9 @@ spec:
 
 ---
 
-### 六、Thanos vs VictoriaMetrics 十维对比
+<a id="s06"></a>
+
+## 06 · Thanos vs VictoriaMetrics 十维对比
 
 不要只说"看场景"——要能列出具体维度的差异：
 
@@ -375,9 +407,11 @@ spec:
 
 ---
 
-### 七、跨集群联邦查询
+<a id="s07"></a>
 
-#### 1. Thanos 方案：Query 聚合多集群
+## 07 · 跨集群联邦查询
+
+### Thanos 方案：Query 聚合多集群
 
 **核心机制**：每个集群的 Prometheus 打上 `replica` 和 `cluster` 外部标签 → Thanos Query 聚合所有集群数据 → 按 `replica` 标签去重。
 
@@ -404,7 +438,7 @@ global:
 
 **部分响应**：某集群 Sidecar 不可达时，开启 `--query.partial-response` 返回可用集群数据并标记 `warnings`。
 
-#### 2. VictoriaMetrics 方案：vmauth + 多租户
+### VictoriaMetrics 方案：vmauth + 多租户
 
 ```yaml
 # vmauth 路由配置
@@ -418,7 +452,7 @@ unauthorized_user:
       # vmauth 自动合并两个集群的查询结果
 ```
 
-#### 3. Grafana 数据源配置
+### Grafana 数据源配置
 
 ```yaml
 # Grafana 数据源配置（Provisioning）
@@ -439,9 +473,11 @@ datasources:
 
 ---
 
-### 八、生产部署最佳实践
+<a id="s08"></a>
 
-#### 1. Thanos：Sidecar vs Receive 模式选择
+## 08 · 生产部署最佳实践
+
+### Thanos：Sidecar vs Receive 模式选择
 
 | 维度 | Sidecar 模式 | Receive 模式 |
 |------|-------------|-------------|
@@ -453,7 +489,7 @@ datasources:
 
 > **生产建议**：优先 Sidecar 模式（架构更简单、组件更少）。只有在无法修改现有 Prometheus 部署时才用 Receive。
 
-#### 2. 对象存储桶策略
+### 对象存储桶策略
 
 ```yaml
 # S3 Bucket Lifecycle 配置
@@ -475,7 +511,7 @@ Rules:
 | **版本控制** | 建议关闭（Thanos 自己管理 Block 生命周期） |
 | **跨区域复制** | 不建议（成本高），靠多集群 Prometheus 副本容灾 |
 
-#### 3. Compactor 注意事项
+### Compactor 注意事项
 
 ```yaml
 # Compactor 关键参数
@@ -491,7 +527,9 @@ args:
 
 ---
 
-### 十、生产规模参考
+<a id="s09"></a>
+
+## 09 · 生产规模参考
 
 | 规模 | 活跃时间序列 | 推荐方案 | 核心配置 |
 |------|------------|---------|---------|
@@ -500,21 +538,27 @@ args:
 | **大型** | 500 万~5000 万 | Thanos 全套 / VM 集群版 | 3×vmstorage（32GB RAM + 1TB SSD） |
 | **超大型** | > 5000 万 | VM 集群版 + VMAgent | 多分片 vmstorage + 高 IOPS 存储 |
 
-> 参考 [[安全与可观测性]] 中 Prometheus 联邦架构部分，了解从单实例到多实例的演进路径。
+> 参考 [安全与可观测性](../kubernetes/安全与可观测性.md) 中 Prometheus 联邦架构部分，了解从单实例到多实例的演进路径。
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 本文概念 | 关联主题 | 关联方式 |
 |---------|---------|---------|
-| Prometheus 单机瓶颈 | [[安全与可观测性]] | Prometheus 基础架构与 ServiceMonitor |
-| PromQL / Recording Rules | [[SLO与PromQL深度]] | 优化查询性能的第一步 |
-| Thanos Query 扇出查询 | [[分布式追踪与日志架构]] | 类似 Trace 的扇出聚合模式 |
-| 降采样精度 vs 存储成本 | [[分布式日志平台]] | ES 热温冷架构的同类思想 |
-| 对象存储 S3 | [[大模型推理平台]] | 模型权重存储同样依赖对象存储 |
-| 跨集群统一视图 | [[千卡AI训练集群调度]] | 多集群 GPU 监控需要全局 Metrics |
-| Grafana Exemplar 联动 | [[分布式追踪与日志架构]] | Metrics → Traces → Logs 三信号闭环 |
-| Compactor 数据合并 | [[Kube-APIServer 与 etcd]] | etcd compaction 同理：合并历史版本 |
-| VictoriaMetrics 多租户 | [[安全与可观测性]] | RBAC + Namespace 隔离的监控维度延伸 |
-| 远程写入 remote_write | [[安全与可观测性]] | Prometheus 采集链路的下一步 |
+| Prometheus 单机瓶颈 | [安全与可观测性](../kubernetes/安全与可观测性.md) | Prometheus 基础架构与 ServiceMonitor |
+| PromQL / Recording Rules | [SLO与PromQL深度](SLO与PromQL深度.md) | 优化查询性能的第一步 |
+| Thanos Query 扇出查询 | [分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md) | 类似 Trace 的扇出聚合模式 |
+| 降采样精度 vs 存储成本 | [分布式日志平台](../系统设计/分布式日志平台.md) | ES 热温冷架构的同类思想 |
+| 对象存储 S3 | [大模型推理平台](../系统设计/大模型推理平台.md) | 模型权重存储同样依赖对象存储 |
+| 跨集群统一视图 | [千卡AI训练集群调度](../系统设计/千卡AI训练集群调度.md) | 多集群 GPU 监控需要全局 Metrics |
+| Grafana Exemplar 联动 | [分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md) | Metrics → Traces → Logs 三信号闭环 |
+| Compactor 数据合并 | [Kube-APIServer 与 etcd](../kubernetes/Kube-APIServer%20与%20etcd.md) | etcd compaction 同理：合并历史版本 |
+| VictoriaMetrics 多租户 | [安全与可观测性](../kubernetes/安全与可观测性.md) | RBAC + Namespace 隔离的监控维度延伸 |
+| 远程写入 remote_write | [安全与可观测性](../kubernetes/安全与可观测性.md) | Prometheus 采集链路的下一步 |
+
+---
+
+[← 上一篇 · OpenTelemetry 与分布式追踪](OpenTelemetry生产实战.md) · [本单元目录](../../CATALOG.md#unit-11) · [下一篇 · DCGM 与 GPU 监控 →](DCGM与GPU可观测.md)

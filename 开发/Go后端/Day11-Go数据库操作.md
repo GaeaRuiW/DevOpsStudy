@@ -1,10 +1,31 @@
-## Go 数据库操作全攻略
+# Go 数据库连接池与事务
 
-> 数据库操作是后端开发的核心能力。Go 通过 `database/sql` 标准库提供了统一的数据库接口层，上层有 GORM（ORM）和 sqlx（增强 SQL）两大工具。理解连接池、事务、查询优化与 [[Day25-Go缓存设计]]（Redis 缓存策略）配合使用，是构建高性能服务的关键。数据层设计还涉及 [[Day23-分布式事务与一致性]] 和 [[Day13-Go项目结构与工程化]] 中的 Repository 分层模式。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [17 Go 服务开发与部署](../../CATALOG.md#unit-17) · 第 04 课
+
+> **学习目标**　如何区分查询慢与等待连接导致的超时？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · database/sql 核心架构](#s01)
+- [02 · sql.DB 生命周期与连接池](#s02)
+- [03 · 连接池工作流程](#s03)
+- [04 · 原生 database/sql CRUD](#s04)
+- [05 · 事务处理](#s05)
+- [06 · GORM 实战](#s06)
+- [07 · N+1 查询问题](#s07)
+- [08 · go-redis 客户端](#s08)
+- [09 · Repository 模式](#s09)
+
+</details>
+
+> 数据库操作是后端开发的核心能力。Go 通过 `database/sql` 标准库提供了统一的数据库接口层，上层有 GORM（ORM）和 sqlx（增强 SQL）两大工具。理解连接池、事务、查询优化与 [Go 缓存设计与并发回源](Day25-Go缓存设计.md)（Redis 缓存策略）配合使用，是构建高性能服务的关键。数据层设计还涉及 [Go 分布式事务与一致性](Day23-分布式事务与一致性.md) 和 [Go 项目分层与工程化](Day13-Go项目结构与工程化.md) 中的 Repository 分层模式。
 
 ---
 
-### 一、database/sql 核心架构
+<a id="s01"></a>
+
+## 01 · database/sql 核心架构
 
 ```mermaid
 graph TB
@@ -25,7 +46,9 @@ graph TB
     end
 ```
 
-### 二、sql.DB 生命周期与连接池
+<a id="s02"></a>
+
+## 02 · sql.DB 生命周期与连接池
 
 ```go
 import (
@@ -65,7 +88,9 @@ func NewDB() (*sql.DB, error) {
 | `ConnMaxLifetime` | 0（永不过期） | 15-30min | 须小于 MySQL 的 `wait_timeout`（默认 8h） |
 | `ConnMaxIdleTime` | 0（永不过期） | 5-10min | Go 1.15+ 新增，回收长期空闲的连接 |
 
-### 三、连接池工作流程
+<a id="s03"></a>
+
+## 03 · 连接池工作流程
 
 ```mermaid
 sequenceDiagram
@@ -97,7 +122,9 @@ sequenceDiagram
     Note over Pool: 连接回到空闲池（如果空闲池未满）
 ```
 
-### 四、原生 database/sql CRUD
+<a id="s04"></a>
+
+## 04 · 原生 database/sql CRUD
 
 ```go
 // ========== 查询单行 ==========
@@ -159,7 +186,9 @@ func (r *UserRepo) Create(ctx context.Context, user *User) error {
 }
 ```
 
-### 五、事务处理
+<a id="s05"></a>
+
+## 05 · 事务处理
 
 ```go
 // 事务封装函数：自动处理 Commit/Rollback
@@ -214,7 +243,9 @@ func (s *AccountService) Transfer(ctx context.Context, fromID, toID uint64, amou
 }
 ```
 
-### 六、GORM 实战
+<a id="s06"></a>
+
+## 06 · GORM 实战
 
 ```go
 import "gorm.io/gorm"
@@ -300,7 +331,9 @@ func (r *UserRepo) Update(ctx context.Context, id uint64, updates map[string]int
 }
 ```
 
-### 七、N+1 查询问题
+<a id="s07"></a>
+
+## 07 · N+1 查询问题
 
 ```mermaid
 graph LR
@@ -339,7 +372,9 @@ db.Preload("Orders").Find(&users)
 // SQL: SELECT * FROM orders WHERE user_id IN (1,2,3,...);
 ```
 
-### 八、go-redis 客户端
+<a id="s08"></a>
+
+## 08 · go-redis 客户端
 
 ```go
 import "github.com/redis/go-redis/v9"
@@ -416,7 +451,9 @@ func (r *CacheRepo) BatchGet(ctx context.Context, ids []uint64) ([]*User, error)
 }
 ```
 
-### 九、Repository 模式
+<a id="s09"></a>
+
+## 09 · Repository 模式
 
 ```go
 // 定义接口（面向接口编程，方便单元测试 Mock）
@@ -472,3 +509,7 @@ func (s *UserService) GetByID(ctx context.Context, id uint64) (*User, error) {
     return user, nil
 }
 ```
+
+---
+
+[← 上一篇 · gRPC 与 Protobuf 接口设计](Day10-gRPC与Protobuf.md) · [本单元目录](../../CATALOG.md#unit-17) · [下一篇 · Go 与消息队列、缓存集成 →](Day12-Go中间件集成.md)

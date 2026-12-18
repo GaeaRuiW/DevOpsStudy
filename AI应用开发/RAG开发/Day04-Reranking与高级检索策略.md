@@ -1,12 +1,26 @@
-## Day 04 - Reranking 与高级检索策略
+# 检索重排与查询优化
 
-> **关键词**: Reranking, Cross-encoder, ColBERT, Query变换, HyDE, Multi-Query, 两阶段检索
-> **前置知识**: Day01-03 RAG pipeline、向量检索、混合检索（BM25 + Dense）
-> **学习目标**: 掌握两阶段检索架构，理解重排序模型原理，熟练运用查询变换技术提升检索质量
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [23 RAG 检索与评估](../../CATALOG.md#unit-23) · 第 04 课
 
----
+> **学习目标**　候选集已有正确文档时，如何改善它的最终排名？
 
-### 1. 为什么需要 Reranking —— 两阶段检索架构
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 为什么需要 Reranking —— 两阶段检索架构](#s01)
+- [02 · Bi-encoder vs Cross-encoder](#s02)
+- [03 · Cross-encoder Reranking 实战](#s03)
+- [04 · ColBERT —— 延迟交互模型](#s04)
+- [05 · Query 变换技术](#s05)
+- [06 · 完整两阶段 Pipeline 代码](#s06)
+- [07 · 2025-2026 前沿趋势](#s07)
+- [08 · 知识地图总结](#s08)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要 Reranking —— 两阶段检索架构
 
 两阶段检索架构是工业界的标准做法：
 
@@ -40,7 +54,7 @@
 └──────────────────────────────────────────────┘
 ```
 
-#### 为什么要分两个阶段？—— 召回率 vs 精确率的权衡
+### 为什么要分两个阶段？—— 召回率 vs 精确率的权衡
 
 | 维度 | 第一阶段 (Retrieval) | 第二阶段 (Reranking) |
 |------|---------------------|---------------------|
@@ -52,7 +66,9 @@
 
 ---
 
-### 2. Bi-encoder vs Cross-encoder
+<a id="s02"></a>
+
+## 02 · Bi-encoder vs Cross-encoder
 
 这是理解 Reranking 的核心概念：
 
@@ -102,9 +118,11 @@
 
 ---
 
-### 3. Cross-encoder Reranking 实战
+<a id="s03"></a>
 
-#### 3.1 使用 sentence-transformers 实现
+## 03 · Cross-encoder Reranking 实战
+
+### 使用 sentence-transformers 实现
 
 ```python
 from sentence_transformers import CrossEncoder
@@ -154,7 +172,7 @@ top_n = 3
 final_docs = [doc for doc, _ in ranked_results[:top_n]]
 ```
 
-#### 3.2 主流 Reranker 模型对比
+### 主流 Reranker 模型对比
 
 | 模型 | 来源 | 多语言 | 参数量 | MTEB排名 | 特点 |
 |------|------|--------|--------|---------|------|
@@ -166,7 +184,7 @@ final_docs = [doc for doc, _ in ranked_results[:top_n]]
 
 > **2025 推荐**: 中文场景首选 BGE-reranker-v2-m3；预算充足选 Cohere API；长文档用 Jina。
 
-#### 3.3 使用 Cohere Reranker API
+### 使用 Cohere Reranker API
 
 ```python
 import cohere
@@ -188,7 +206,9 @@ for result in response.results:
 
 ---
 
-### 4. ColBERT —— 延迟交互模型
+<a id="s04"></a>
+
+## 04 · ColBERT —— 延迟交互模型
 
 ColBERT 是 Bi-encoder 和 Cross-encoder 之间的折中方案：
 
@@ -247,11 +267,13 @@ for r in results:
 
 ---
 
-### 5. Query 变换技术
+<a id="s05"></a>
+
+## 05 · Query 变换技术
 
 用户的原始查询往往不适合直接检索，Query 变换可以大幅提升检索效果。
 
-#### 5.1 Query Rewriting (查询重写)
+### Query Rewriting (查询重写)
 
 ```python
 from openai import OpenAI
@@ -280,7 +302,7 @@ print(f"原始: {original}")
 print(f"重写: {rewritten}")
 ```
 
-#### 5.2 Multi-Query (多查询检索)
+### Multi-Query (多查询检索)
 
 ```python
 def generate_multi_queries(query: str, n: int = 3) -> list[str]:
@@ -340,7 +362,7 @@ Multi-Query 工作流:
           最终 Top-K 文档
 ```
 
-#### 5.3 HyDE (Hypothetical Document Embeddings)
+### HyDE (Hypothetical Document Embeddings)
 
 > **核心思想**: 让 LLM 先生成一个"假设性回答"，用这个回答的向量去检索，比用原始查询检索效果更好。
 
@@ -376,7 +398,7 @@ def hyde_retrieve(query: str, retriever, embedder, top_k: int = 5):
 # 用 HyDE 向量去匹配文档库中的真实文档 → 语义更接近
 ```
 
-#### 5.4 Step-back Prompting (回退提问)
+### Step-back Prompting (回退提问)
 
 ```python
 def step_back_query(query: str) -> str:
@@ -407,7 +429,9 @@ def step_back_query(query: str) -> str:
 
 ---
 
-### 6. 完整两阶段 Pipeline 代码
+<a id="s06"></a>
+
+## 06 · 完整两阶段 Pipeline 代码
 
 ```python
 """完整的两阶段检索 + Reranking + 查询变换 Pipeline"""
@@ -479,7 +503,9 @@ class AdvancedRAGPipeline:
 
 ---
 
-### 7. 2025-2026 前沿趋势
+<a id="s07"></a>
+
+## 07 · 2025-2026 前沿趋势
 
 | 方向 | 说明 | 代表工作 |
 |------|------|---------|
@@ -489,10 +515,12 @@ class AdvancedRAGPipeline:
 
 ---
 
-### 9. 知识地图总结
+<a id="s08"></a>
+
+## 08 · 知识地图总结
 
 ```
-Day 04 知识地图
+23.04 知识地图
 │
 ├── 两阶段检索架构
 │   ├── 第一阶段: 召回 (Bi-encoder, BM25)
@@ -518,4 +546,4 @@ Day 04 知识地图
 
 ---
 
-> **下一讲预告**: Day 05 将进入 Self-RAG 与 CRAG 自纠正检索，学习如何让 RAG 系统自我评估检索质量并纠正错误。
+[← 上一篇 · 向量数据库与混合检索](Day03-向量数据库选型与混合检索.md) · [本单元目录](../../CATALOG.md#unit-23) · [下一篇 · Self-RAG 与 CRAG 检索纠错 →](Day05-Self-RAG与CRAG自纠正检索.md)

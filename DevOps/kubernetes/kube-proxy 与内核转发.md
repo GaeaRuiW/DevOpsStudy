@@ -1,13 +1,29 @@
-## 流量的终极搬运工 —— kube-proxy 与内核黑科技
+# kube-proxy 的内核转发路径
 
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [08 Kubernetes 服务与网络](../../CATALOG.md#unit-08) · 第 05 课
 
-### 一、kube-proxy：根本不转发流量的"配置下发员"
+> **学习目标**　比较 iptables 和 IPVS 选择后端的方式。
 
-#### 初学者误区
+<details>
+<summary>本篇目录 · 5 节</summary>
 
-以为 kube-proxy 像 [[LVS与Nginx|Nginx]] 一样，接收流量然后转发给 [[Pod]]。早期 K8s 的 **userspace 模式**确实如此——流量从内核态拷贝到用户态再发出去，性能极差，早已废弃。
+- [01 · kube-proxy：根本不转发流量的"配置下发员"](#s01)
+- [02 · iptables 模式：线性链表的灾难](#s02)
+- [03 · IPVS 模式：O(1) 的降维打击](#s03)
+- [04 · 三代演进全景](#s04)
+- [05 · AI Infra 视角](#s05)
 
-#### 底层真相
+</details>
+
+<a id="s01"></a>
+
+## 01 · kube-proxy：根本不转发流量的"配置下发员"
+
+### 初学者误区
+
+以为 kube-proxy 像 [Nginx](../网络/LVS与Nginx.md) 一样，接收流量然后转发给 [Pod](Pod.md)。早期 K8s 的 **userspace 模式**确实如此——流量从内核态拷贝到用户态再发出去，性能极差，早已废弃。
+
+### 底层真相
 
 现在的 kube-proxy **完全不转发任何数据包**。
 
@@ -27,8 +43,8 @@ graph TB
     linkStyle 4 stroke:red,stroke-dasharray:5
 ```
 
-它以 [[DaemonSet]] 的形式跑在每个 Node 上，唯一任务：
-1. 通过 [[Kube-APIServer 与 etcd|List-Watch]] 监听 [[Service]] 和 [[Endpoints]]（或 EndpointSlice）的变化
+它以 [DaemonSet](DaemonSet.md) 的形式跑在每个 Node 上，唯一任务：
+1. 通过 [List-Watch](Kube-APIServer%20与%20etcd.md) 监听 [Service](Service.md) 和 [Endpoints](Endpoints.md)（或 EndpointSlice）的变化
 2. 将变化**翻译**成 Linux 内核的网络规则（写进内核）
 3. 真正的业务数据包到了网卡后，是 **Linux 内核自己**看着规则完成 DNAT 路由的
 
@@ -36,11 +52,13 @@ graph TB
 
 ---
 
-### 二、iptables 模式：线性链表的灾难
+<a id="s02"></a>
 
-#### 机制
+## 02 · iptables 模式：线性链表的灾难
 
-kube-proxy 将 [[Service]] 的 VIP → 后端 Pod IP 映射写成一长串 **iptables DNAT 规则**。
+### 机制
+
+kube-proxy 将 [Service](Service.md) 的 VIP → 后端 Pod IP 映射写成一长串 **iptables DNAT 规则**。
 
 ```mermaid
 graph LR
@@ -65,7 +83,7 @@ graph LR
 
 **DNAT 过程**：数据包访问 ClusterIP 时被 iptables 拦截。iptables 利用**统计学概率**（`--probability`）做随机选择——3 个后端则第一条 33%、第二条 50%（剩余的）、第三条 100% 兜底——将目的 IP 改写为某个真实 Pod IP。
 
-#### 致命缺陷
+### 致命缺陷
 
 | 问题 | 说明 |
 |------|------|
@@ -76,13 +94,15 @@ graph LR
 
 ---
 
-### 三、IPVS 模式：O(1) 的降维打击
+<a id="s03"></a>
 
-#### 出身名门
+## 03 · IPVS 模式：O(1) 的降维打击
 
-IPVS（IP Virtual Server）是 Linux 内核专为**高性能四层负载均衡**设计的模块——它就是 [[LVS与Nginx|LVS]] 的内核实现。
+### 出身名门
 
-#### 机制
+IPVS（IP Virtual Server）是 Linux 内核专为**高性能四层负载均衡**设计的模块——它就是 [LVS](../网络/LVS与Nginx.md) 的内核实现。
+
+### 机制
 
 kube-proxy 不再写几十万条 iptables，而是将 Service → Pod 映射写入 IPVS 的 **Hash 表**。
 
@@ -105,7 +125,7 @@ graph LR
 
 **降维打击**：Hash 表查找时间复杂度 **O(1)**。无论 10 个 Service 还是 10 万个 Service，内核收到数据包后一次 Hash 计算就能定位到目标，**瞬间**完成 DNAT。
 
-#### 全面对比
+### 全面对比
 
 | 维度 | iptables 模式 | IPVS 模式 |
 |------|--------------|-----------|
@@ -119,7 +139,9 @@ graph LR
 
 ---
 
-### 四、三代演进全景
+<a id="s04"></a>
+
+## 04 · 三代演进全景
 
 ```mermaid
 graph TB
@@ -161,12 +183,18 @@ graph TB
 
 ---
 
-### 五、AI Infra 视角
+<a id="s05"></a>
+
+## 05 · AI Infra 视角
 
 1. **万卡训练集群必选 IPVS**：字节、快手等万卡 AI 集群中 Service 数量动辄数千，iptables 模式下规则刷新延迟和 CPU 空耗完全不可接受。IPVS 的 O(1) 查找 + 增量更新是唯一选择。
 
 2. **推理负载均衡算法**：iptables 的概率轮询无法感知后端 Pod 的实际负载。IPVS 的 **lc（最少连接）** 算法可以将推理请求分发给当前连接数最少的 Pod——对于处理时间差异大的大模型推理（长文本 vs 短文本），这比盲目轮询更合理。
 
-3. **与 [[LVS与Nginx|LVS]] 的血缘**：kube-proxy IPVS 模式本质就是在每个 Node 上运行了一个迷你 LVS。ClusterIP = LVS 的 VIP，Pod = Real Server。Day 10 学的 LVS 调度算法（rr / wrr / lc / wlc）在这里完全复用。
+3. **与 [LVS](../网络/LVS与Nginx.md) 的血缘**：kube-proxy IPVS 模式本质就是在每个 Node 上运行了一个迷你 LVS。ClusterIP = LVS 的 VIP，Pod = Real Server。04.07 学的 LVS 调度算法（rr / wrr / lc / wlc）在这里完全复用。
 
 4. **conntrack 表溢出**：高并发推理场景下（数万 QPS），内核的 conntrack 连接追踪表可能被打满，导致丢包。需要调大 `nf_conntrack_max`（`sysctl -w net.netfilter.nf_conntrack_max=1048576`），并监控 `conntrack_entries` 指标。
+
+---
+
+[← 上一篇 · kube-proxy 与服务转发](kube-proxy.md) · [本单元目录](../../CATALOG.md#unit-08) · [下一篇 · CNI 与 Pod 网络配置 →](CNI.md)

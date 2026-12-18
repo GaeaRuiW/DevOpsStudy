@@ -1,19 +1,33 @@
-# Day 02 - Transformer 与注意力机制
+# Transformer 与注意力机制
 
-## Transformer 与注意力机制 —— 大模型的核心架构
+[首页](../README.md) / [课程目录](../CATALOG.md) / [20 大模型推理原理](../CATALOG.md#unit-20) · 第 02 课
 
-> **关键词**：Self-Attention / Multi-Head Attention / Transformer Block / 自回归生成 / GQA / 参数量计算
-> **前置知识**：[[Day01-深度学习与神经网络基础]]
-> **和部署的关系**：不懂 Transformer 就不懂 KV Cache，不懂 KV Cache 就不懂 PagedAttention，不懂 PagedAttention 就不懂 vLLM
+> **学习目标**　沿着一次注意力计算跟踪 Q、K、V 的作用。
 
----
+<details>
+<summary>本篇目录 · 10 节</summary>
 
-## 一、为什么需要学 Transformer
+- [01 · 为什么需要学 Transformer](#s01)
+- [02 · Attention 的直觉](#s02)
+- [03 · Attention 的计算过程](#s03)
+- [04 · Multi-Head Attention](#s04)
+- [05 · Transformer Block 完整结构](#s05)
+- [06 · Masked Attention 与自回归生成](#s06)
+- [07 · 模型参数量计算](#s07)
+- [08 · 从 Transformer 到 GPT/Llama/Qwen](#s08)
+- [09 · 和推理部署的连接](#s09)
+- [10 · 本章小结](#s10)
 
-### 从 Day01 说起
+</details>
 
-Day01 我们学了神经网络的基本结构：输入层、隐藏层、输出层，通过矩阵乘法和激活函数把输入变成
-输出。但 Day01 讲的全连接网络有一个关键限制——它不理解"顺序"。
+<a id="s01"></a>
+
+## 01 · 为什么需要学 Transformer
+
+### 从 20.01 说起
+
+20.01 我们学了神经网络的基本结构：输入层、隐藏层、输出层，通过矩阵乘法和激活函数把输入变成
+输出。但 20.01 讲的全连接网络有一个关键限制——它不理解"顺序"。
 
 如果你要处理一句话"今天天气真好"，全连接网络会把这 5 个字当成 5 个独立的输入，它不知道
 "今天"在"天气"前面，也不知道"真"是在修饰"好"。
@@ -85,7 +99,9 @@ Transformer 架构的某个组件。不懂架构，调参就是盲人摸象。
 
 ---
 
-## 二、Attention 的直觉
+<a id="s02"></a>
+
+## 02 · Attention 的直觉
 
 ### "查找相关信息"的类比
 
@@ -165,9 +181,11 @@ it ──Query──▶  The  : 相关度 0.02
 
 ---
 
-## 三、Attention 的计算过程
+<a id="s03"></a>
 
-现在我们用具体的小数字，一步步走完 Attention 的计算。不用怕，全是 Day01 学过的矩阵乘法。
+## 03 · Attention 的计算过程
+
+现在我们用具体的小数字，一步步走完 Attention 的计算。不用怕，全是 20.01 学过的矩阵乘法。
 
 ### 设定
 
@@ -199,12 +217,12 @@ K = X × W_K       (4,4) × (4,4) = (4,4)    每个 token 得到一个 Key 向�
 V = X × W_V       (4,4) × (4,4) = (4,4)    每个 token 得到一个 Value 向量
 ```
 
-这一步就是 Day01 学的矩阵乘法，没有新东西。W_Q、W_K、W_V 是模型的**参数**（权重），
+这一步就是 20.01 学的矩阵乘法，没有新东西。W_Q、W_K、W_V 是模型的**参数**（权重），
 推理时它们是固定的，从模型文件加载进 GPU 显存。
 
 ### 第 3 步：计算注意力分数
 
-每个 token 的 Query 和所有 token 的 Key 做点积（Day01 讲过的向量内积），得到相关度分数：
+每个 token 的 Query 和所有 token 的 Key 做点积（20.01 讲过的向量内积），得到相关度分数：
 
 ```
 Attention Scores = Q × K的转置
@@ -289,7 +307,9 @@ d = 向量维度
 
 ---
 
-## 四、Multi-Head Attention
+<a id="s04"></a>
+
+## 04 · Multi-Head Attention
 
 ### 为什么一个 Attention 不够
 
@@ -368,7 +388,9 @@ Multi-Head Attention（多头注意力）的思路完全一样：**用多个独�
 
 ---
 
-## 五、Transformer Block 完整结构
+<a id="s05"></a>
+
+## 05 · Transformer Block 完整结构
 
 一个完整的 Transformer Decoder Block（解码器块）长这样：
 
@@ -514,7 +536,9 @@ LayerNorm（参数极少，忽略不计）
 
 ---
 
-## 六、Masked Attention 与自回归生成
+<a id="s06"></a>
+
+## 06 · Masked Attention 与自回归生成
 
 ### 为什么需要 Mask（掩码）
 
@@ -569,7 +593,7 @@ LLM 生成文本的方式叫**自回归**（Autoregressive）：每次生成一�
 
 第2步 - Decode（解码）:
   输入: [今, 天, 天, 气, 真]      ← 上一步生成的 "真" 加入了输入
-  但是！前 4 个 token 的计算结果可以复用（KV Cache，Day06 详讲）
+  但是！前 4 个 token 的计算结果可以复用（KV Cache，20.06 详讲）
   实际只需要计算 "真" 这 1 个 token
   输出: 预测下一个 token → "好"
 
@@ -607,11 +631,13 @@ DevOps 类比：
 
 **这是推理部署最重要的概念之一。** vLLM、TensorRT-LLM 等推理引擎的大量优化（Continuous
 Batching、PagedAttention、Speculative Decoding）都是围绕这两个阶段的不同特性展开的。
-Day03 会详细展开这个话题。
+20.03 会详细展开这个话题。
 
 ---
 
-## 七、模型参数量计算
+<a id="s07"></a>
+
+## 07 · 模型参数量计算
 
 作为部署工程师，你需要能快速估算一个模型需要多少显存。参数量计算是基本功。
 
@@ -707,7 +733,7 @@ Llama-2-7B 的配置:
 | INT4    | 0.5 字节  | 3.5 GB    | 6.5 GB      | 35 GB       |
 
 **注意**：以上只是**模型权重**的显存。实际推理时还需要额外显存用于：
-- KV Cache（序列越长越大，Day06 详讲）
+- KV Cache（序列越长越大，20.06 详讲）
 - 激活值（中间计算结果）
 - CUDA 上下文和框架开销（通常 ~500MB-1GB）
 
@@ -723,7 +749,9 @@ Llama-2-7B 的配置:
 
 ---
 
-## 八、从 Transformer 到 GPT/Llama/Qwen
+<a id="s08"></a>
+
+## 08 · 从 Transformer 到 GPT/Llama/Qwen
 
 ### 架构演进
 
@@ -892,7 +920,9 @@ RMSNorm 更简单更快，效果差不多。Llama、Qwen、DeepSeek 都用 RMSNo
 
 ---
 
-## 九、和推理部署的连接
+<a id="s09"></a>
+
+## 09 · 和推理部署的连接
 
 学完 Transformer 架构，让我们把每个知识点和推理部署建立明确的连接：
 
@@ -995,7 +1025,9 @@ Tensor Parallel 切分 Attention:
 
 ---
 
-## 十、本章小结
+<a id="s10"></a>
+
+## 10 · 本章小结
 
 Transformer 是所有大语言模型的底层架构。它的核心是 Self-Attention 机制——让每个 token
 都能直接查看序列中所有其他 token 的信息，通过 Q/K/V 三个矩阵实现"查询-匹配-取值"的
@@ -1020,12 +1052,6 @@ Block 由 Masked Self-Attention、残差连接、LayerNorm 和 FFN 组成，堆�
 | Attention 每层参数 | 4 × hidden^2 | Q/K/V/O 四个投影矩阵 |
 | FFN 每层参数 | 3 × hidden × inter | SwiGLU: Gate/Up/Down 三个矩阵 |
 
-### Day03 预告
+---
 
-现在你理解了 Transformer 的架构，但推理时实际发生了什么？一个用户请求从输入到输出，
-经过了哪些步骤？每一步的瓶颈在哪里？Tokenizer 是什么？KV Cache 初步概念？
-
-Day03 我们将完整追踪一次 LLM 推理的全过程：
-**用户输入 → Tokenize → Embedding → 32层Transformer → Sampling → Detokenize → 输出**
-
-每一步做了什么计算、花了多少时间、瓶颈在哪里——这是你作为推理部署工程师最核心的知识。
+[← 上一篇 · 神经网络与前向计算](Day01-深度学习与神经网络基础.md) · [本单元目录](../CATALOG.md#unit-20) · [下一篇 · 从分词到流式生成 →](Day03-LLM推理全链路.md)

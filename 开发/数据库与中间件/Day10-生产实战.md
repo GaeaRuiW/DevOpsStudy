@@ -1,11 +1,31 @@
-## Kafka 生产实战
+# Kafka 可靠投递与积压处理
 
->
-> **关联主题**：消息不丢失依赖 acks + ISR 机制，参见 [[Day09-架构与核心机制]]。消费幂等是端到端 Exactly-Once 的关键，关联 [[幂等性]]。消费积压降级方案关联 [[熔断与降级]]。日志管道场景关联 [[分布式追踪与日志架构]]。秒杀削峰参见 [[百万并发秒杀系统]]。消息事务关联 [[CAP与BASE]]。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 10 课
+
+> **学习目标**　从生产、存储和消费三端排查消息丢失或积压。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景：Kafka 生产问题全景图](#s01)
+- [02 · 消息丢失三环节排查](#s02)
+- [03 · Exactly-Once 语义](#s03)
+- [04 · 消息顺序性](#s04)
+- [05 · 消费积压处理](#s05)
+- [06 · 性能调优](#s06)
+- [07 · MQ 选型对比](#s07)
+- [08 · Kafka Connect 与 Streams 简介](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　消息不丢失依赖 acks + ISR 机制，参见 [Kafka 分区、副本与消费组](Day09-架构与核心机制.md)。消费幂等是端到端 Exactly-Once 的关键，关联 [幂等性](../分布式系统/幂等性.md)。消费积压降级方案关联 [熔断与降级](../分布式系统/熔断与降级.md)。日志管道场景关联 [分布式追踪与日志架构](../分布式系统/分布式追踪与日志架构.md)。秒杀削峰参见 [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md)。消息事务关联 [CAP与BASE](../分布式系统/CAP与BASE.md)。
 
 ---
 
-### 零、全景：Kafka 生产问题全景图
+<a id="s01"></a>
+
+## 01 · 全景：Kafka 生产问题全景图
 
 ```mermaid
 graph TB
@@ -42,7 +62,9 @@ graph TB
 
 ---
 
-### 一、消息丢失三环节排查
+<a id="s02"></a>
+
+## 02 · 消息丢失三环节排查
 
 消息从 Producer → Broker → Consumer，**每个环节都可能丢失**。
 
@@ -63,7 +85,7 @@ graph LR
     P -- "发送" --> B -- "拉取" --> C
 ```
 
-#### 1. Producer 端丢失
+### Producer 端丢失
 
 | 场景 | 原因 | 解决方案 |
 |------|------|---------|
@@ -90,7 +112,7 @@ producer.send(new ProducerRecord<>("order-topic", key, value), (metadata, ex) ->
 });
 ```
 
-#### 2. Broker 端丢失
+### Broker 端丢失
 
 | 场景 | 原因 | 解决方案 |
 |------|------|---------|
@@ -107,7 +129,7 @@ default.replication.factor=3
 
 > ⚠️ `acks=all` + `min.insync.replicas=1` 时，ISR 可能只剩 Leader，`acks=all` 退化为 `acks=1`。
 
-#### 3. Consumer 端丢失
+### Consumer 端丢失
 
 ```java
 // ✅ 手动提交 offset —— 消费成功后才提交
@@ -127,7 +149,7 @@ while (true) {
 }
 ```
 
-#### 4. 不丢消息完整配置清单
+### 不丢消息完整配置清单
 
 | 组件 | 参数 | 值 | 说明 |
 |------|-----|----|------|
@@ -142,9 +164,11 @@ while (true) {
 
 ---
 
-### 二、Exactly-Once 语义
+<a id="s03"></a>
 
-#### 1. 三种消息语义对比
+## 03 · Exactly-Once 语义
+
+### 三种消息语义对比
 
 | 语义 | 含义 | 丢消息 | 重复消费 | 实现难度 |
 |------|------|--------|---------|---------|
@@ -152,7 +176,7 @@ while (true) {
 | **At-Least-Once** | 至少一次 | ❌ 不丢 | ✅ 可能重复 | ⭐⭐ 中等 |
 | **Exactly-Once** | 精确一次 | ❌ 不丢 | ❌ 不重复 | ⭐⭐⭐⭐ 最难 |
 
-#### 2. Producer 幂等性（enable.idempotence=true）
+### Producer 幂等性（enable.idempotence=true）
 
 ```mermaid
 graph LR
@@ -176,7 +200,7 @@ graph LR
 | **重启后** | ❌ PID 变化无法去重（需事务升级） |
 | **性能** | 极低开销，Broker 内存缓存最近 5 个 Seq |
 
-#### 3. Kafka 事务（Transactional API）
+### Kafka 事务（Transactional API）
 
 事务支持**跨分区原子写入** + **Consumer 端只读已提交消息**。
 
@@ -209,20 +233,22 @@ try {
 | 性能开销 | ⭐ 极低 | ⭐⭐⭐ 事务协调开销 |
 | 适用场景 | 简单去重 | Consume-Transform-Produce |
 
-#### 4. 端到端 Exactly-Once 三件套
+### 端到端 Exactly-Once 三件套
 
 ```
 端到端 Exactly-Once = 幂等 Producer + 事务 API + Consumer 幂等消费
                        (Producer 去重)   (原子提交)    (业务层去重)
 ```
 
-> ⚠️ Kafka 内部 Exactly-Once 只保证 **Kafka 链路内**不丢不重。Consumer 到外部系统仍需**业务层幂等**——数据库唯一索引 / Redis SETNX。参见 [[幂等性]]。
+> ⚠️ Kafka 内部 Exactly-Once 只保证 **Kafka 链路内**不丢不重。Consumer 到外部系统仍需**业务层幂等**——数据库唯一索引 / Redis SETNX。参见 [幂等性](../分布式系统/幂等性.md)。
 
 ---
 
-### 三、消息顺序性
+<a id="s04"></a>
 
-#### 1. 顺序性保证三层次
+## 04 · 消息顺序性
+
+### 顺序性保证三层次
 
 | 层次 | 方案 | 优点 | 缺点 |
 |------|------|------|------|
@@ -236,7 +262,7 @@ producer.send(new ProducerRecord<>("order-events", orderId, eventJson));
 // hash(orderId) % partitionCount → 固定分区
 ```
 
-#### 2. Producer 端乱序与解决
+### Producer 端乱序与解决
 
 `max.in.flight.requests.per.connection > 1` + `retries` 时可能乱序：
 
@@ -250,7 +276,7 @@ producer.send(new ProducerRecord<>("order-events", orderId, eventJson));
 | **A** | `max.in.flight=1` | ❌ 吞吐大幅下降 |
 | **B（推荐）** | `enable.idempotence=true` | ✅ max.in.flight ≤ 5 自动重排序 |
 
-#### 3. Consumer 端乱序：多线程按 Key 分桶
+### Consumer 端乱序：多线程按 Key 分桶
 
 ```mermaid
 graph LR
@@ -286,9 +312,11 @@ while (true) {
 
 ---
 
-### 四、消费积压处理
+<a id="s05"></a>
 
-#### 1. 积压监控
+## 05 · 消费积压处理
+
+### 积压监控
 
 ```bash
 # 查看 Consumer Lag
@@ -305,7 +333,7 @@ kafka-consumer-groups.sh --bootstrap-server kafka:9092 \
 | ❌ 告警 | 10 万 ~ 100 万 | 紧急扩容 |
 | 🔥 严重 | > 100 万 | 启动应急预案 |
 
-#### 2. 紧急处理 SOP
+### 紧急处理 SOP
 
 ```mermaid
 graph TD
@@ -323,7 +351,7 @@ graph TD
     style RESTORE fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 3. 消费端优化（长期）
+### 消费端优化（长期）
 
 ```java
 // ✅ 批量写入：攒 500 条再 batchInsert
@@ -336,7 +364,7 @@ for (ConsumerRecord<String, String> r : records) {
 CompletableFuture.runAsync(() -> notificationService.sendEmail(order), asyncExecutor);
 ```
 
-#### 4. 根因分析矩阵
+### 根因分析矩阵
 
 | 根因 | 表现 | 解决方案 |
 |------|------|---------|
@@ -348,9 +376,11 @@ CompletableFuture.runAsync(() -> notificationService.sendEmail(order), asyncExec
 
 ---
 
-### 五、性能调优
+<a id="s06"></a>
 
-#### 1. Producer 调优
+## 06 · 性能调优
+
+### Producer 调优
 
 | 参数 | 默认值 | 推荐值 | 说明 |
 |------|--------|--------|------|
@@ -366,7 +396,7 @@ CompletableFuture.runAsync(() -> notificationService.sendEmail(order), asyncExec
 | **lz4** | ⚠️ 中 | ✅ 最快 | ✅ **生产首选** |
 | **zstd** | ✅ 高 | ⚠️ 中 | 高压缩率场景 |
 
-#### 2. Broker 调优
+### Broker 调优
 
 ```properties
 # ✅ Broker 性能关键参数
@@ -377,7 +407,7 @@ replica.fetch.max.bytes=10485760  # Follower 拉取最大 10MB
 num.replica.fetchers=4         # 副本拉取线程数
 ```
 
-#### 3. Consumer 调优
+### Consumer 调优
 
 | 参数 | 默认值 | 推荐值 | 说明 |
 |------|--------|--------|------|
@@ -387,7 +417,7 @@ num.replica.fetchers=4         # 副本拉取线程数
 | `max.poll.interval.ms` | 300s | **按需调整** | 两次 poll 间隔 |
 | `session.timeout.ms` | 45s | **15~30s** | 心跳超时 |
 
-#### 4. JVM 与 OS 调优
+### JVM 与 OS 调优
 
 ```bash
 # ✅ JVM：G1GC，堆不超过物理内存 50%
@@ -404,9 +434,11 @@ export KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseG1GC -XX:MaxGCPauseMillis=20 \
 
 ---
 
-### 六、MQ 选型对比
+<a id="s07"></a>
 
-#### 1. 四大 MQ 横向对比
+## 07 · MQ 选型对比
+
+### 四大 MQ 横向对比
 
 | 维度 | **Kafka** | **RabbitMQ** | **RocketMQ** | **Pulsar** |
 |------|----------|-------------|-------------|-----------|
@@ -420,7 +452,7 @@ export KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseG1GC -XX:MaxGCPauseMillis=20 \
 | **运维** | ⚠️ ZK/KRaft | ✅ 简单 | ⚠️ NameServer | ❌ ZK+BK |
 | **典型用户** | LinkedIn/Uber | 中小企业 | 阿里/字节 | Yahoo/腾讯 |
 
-#### 2. 选型决策树
+### 选型决策树
 
 ```mermaid
 graph TD
@@ -437,7 +469,7 @@ graph TD
     style PULSAR fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 3. 典型场景推荐
+### 典型场景推荐
 
 | 场景 | 推荐 | 理由 |
 |------|------|------|
@@ -448,9 +480,11 @@ graph TD
 
 ---
 
-### 七、Kafka Connect 与 Streams 简介
+<a id="s08"></a>
 
-#### 1. Kafka Connect：数据集成框架
+## 08 · Kafka Connect 与 Streams 简介
+
+### Kafka Connect：数据集成框架
 
 ```mermaid
 graph LR
@@ -487,7 +521,7 @@ config:
   snapshot.mode: initial
 ```
 
-#### 2. Kafka Streams vs Flink vs Spark Streaming
+### Kafka Streams vs Flink vs Spark Streaming
 
 | 维度 | **Kafka Streams** | **Flink** | **Spark Streaming** |
 |------|------------------|----------|-------------------|
@@ -499,27 +533,26 @@ config:
 
 ---
 
-### 知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 | 本文主题 | 关键内容 | 关联笔记 | 关系说明 |
 |---------|---------|---------|---------|
-| 消息不丢失 | acks + ISR + 手动提交 | [[Day09-架构与核心机制]] | 依赖 ISR / HW / LEO 机制 |
-| Exactly-Once | 幂等 + 事务 API | [[幂等性]] | 端到端需业务层幂等兜底 |
-| 消费积压 | LAG 监控 + 扩容 SOP | [[熔断与降级]] | 积压时降级非核心逻辑 |
-| 性能调优 | batch / linger / 压缩 | [[Day09-架构与核心机制]] | 零拷贝 + Page Cache 是基础 |
-| MQ 选型 | 四大 MQ 对比 | [[百万并发秒杀系统]] | 秒杀用 Kafka 削峰 |
-| Connect | Debezium CDC | [[分布式追踪与日志架构]] | 日志管道数据集成 |
-| 顺序性 | Key 分区 + 幂等重排 | [[Day09-架构与核心机制]] | 分区策略与顺序直接相关 |
-| 事务消息 | Transactional API | [[CAP与BASE]] | 消息驱动分布式事务 |
+| 消息不丢失 | acks + ISR + 手动提交 | [Kafka 分区、副本与消费组](Day09-架构与核心机制.md) | 依赖 ISR / HW / LEO 机制 |
+| Exactly-Once | 幂等 + 事务 API | [幂等性](../分布式系统/幂等性.md) | 端到端需业务层幂等兜底 |
+| 消费积压 | LAG 监控 + 扩容 SOP | [熔断与降级](../分布式系统/熔断与降级.md) | 积压时降级非核心逻辑 |
+| 性能调优 | batch / linger / 压缩 | [Kafka 分区、副本与消费组](Day09-架构与核心机制.md) | 零拷贝 + Page Cache 是基础 |
+| MQ 选型 | 四大 MQ 对比 | [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) | 秒杀用 Kafka 削峰 |
+| Connect | Debezium CDC | [分布式追踪与日志架构](../分布式系统/分布式追踪与日志架构.md) | 日志管道数据集成 |
+| 顺序性 | Key 分区 + 幂等重排 | [Kafka 分区、副本与消费组](Day09-架构与核心机制.md) | 分区策略与顺序直接相关 |
+| 事务消息 | Transactional API | [CAP与BASE](../分布式系统/CAP与BASE.md) | 消息驱动分布式事务 |
 
 ---
 
-> 📅 **Day 10 / 12** — 数据库与中间件系列
-> ⬅️ 上一篇：[[Day09-架构与核心机制]]　|　➡️ 下一篇：[[分布式日志平台]]
-
 ---
 
-> **Day 10 学习检查清单**：
+> **13.10 学习检查清单**：
 > - [ ] 能结构化回答"如何保证 Kafka 消息不丢失"（三环节 + 9 参数）
 > - [ ] 能解释 At-Most-Once / At-Least-Once / Exactly-Once 的区别
 > - [ ] 能说清幂等 Producer 的 PID+Seq 机制与事务的区别
@@ -528,3 +561,7 @@ config:
 > - [ ] 能对比 Kafka / RabbitMQ / RocketMQ / Pulsar 选型
 > - [ ] 能说出 Producer / Broker / Consumer 关键调优参数
 > - [ ] 能区分 Kafka Streams 与 Flink 的定位差异
+
+---
+
+[← 上一篇 · Kafka 分区、副本与消费组](Day09-架构与核心机制.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · MongoDB 文档建模与存储引擎 →](Day11-MongoDB文档模型与引擎.md)

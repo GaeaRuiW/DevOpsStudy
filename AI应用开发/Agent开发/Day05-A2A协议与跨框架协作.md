@@ -1,8 +1,30 @@
-# Day 05 - A2A协议与跨框架协作
+# A2A 协议与跨框架协作
 
-## 一、为什么需要 A2A 协议
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [24 Agent 工具与协作](../../CATALOG.md#unit-24) · 第 05 课
 
-### 1.1 Agent 孤岛问题
+> **学习目标**　跨框架委派任务时，调用端怎样跟踪状态和产物？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 为什么需要 A2A 协议](#s01)
+- [02 · MCP vs A2A：互补而非竞争](#s02)
+- [03 · Agent Card：Agent 的名片](#s03)
+- [04 · Task 生命周期与状态机](#s04)
+- [05 · 消息与内容结构](#s05)
+- [06 · 三种交互机制](#s06)
+- [07 · 协议栈：JSON-RPC 2.0 over HTTP(S)](#s07)
+- [08 · 跨框架协作架构实战](#s08)
+- [09 · 核心价值总结](#s09)
+- [10 · 动手练习](#s10)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要 A2A 协议
+
+### Agent 孤岛问题
 
 > **核心痛点**: 每个框架（LangChain、AutoGen、CrewAI、Google ADK）都有自己的通信方式，Agent 之间无法直接协作。
 
@@ -17,7 +39,7 @@
   CrewAI    → [A2A协议] ← Google ADK
 ```
 
-### 1.2 A2A 的定位
+### A2A 的定位
 
 > **A2A (Agent-to-Agent Protocol)**: Google 于 2025年4月发布的开放协议，定义 Agent 间发现、通信、协作的标准。
 
@@ -25,7 +47,9 @@
 
 ---
 
-## 二、MCP vs A2A：互补而非竞争
+<a id="s02"></a>
+
+## 02 · MCP vs A2A：互补而非竞争
 
 > **关键理解**: MCP 和 A2A 解决不同维度的问题，是互补关系。
 
@@ -53,7 +77,9 @@
 
 ---
 
-## 三、Agent Card：Agent 的名片
+<a id="s03"></a>
+
+## 03 · Agent Card：Agent 的名片
 
 > **Agent Card**: JSON 文件，托管在 `/.well-known/agent.json`，描述 Agent 的身份、能力和连接方式。
 
@@ -102,7 +128,9 @@
 
 ---
 
-## 四、Task 生命周期与状态机
+<a id="s04"></a>
+
+## 04 · Task 生命周期与状态机
 
 > **Task（任务）**: A2A 中的核心概念，每次 Agent 间的协作请求都是一个 Task。
 
@@ -134,9 +162,11 @@
 
 ---
 
-## 五、消息与内容结构
+<a id="s05"></a>
 
-### 5.1 Message 与 Part
+## 05 · 消息与内容结构
+
+### Message 与 Part
 
 > **Message**: Agent 间交换的消息，包含角色（user/agent）和 Parts 列表。
 
@@ -151,7 +181,7 @@ message = {
 }
 ```
 
-### 5.2 Artifact（产出物）
+### Artifact（产出物）
 
 > **Artifact**: Task 完成后的最终交付成果，包含名称、描述和 Parts。
 
@@ -168,7 +198,9 @@ artifact = {
 
 ---
 
-## 六、三种交互机制
+<a id="s06"></a>
+
+## 06 · 三种交互机制
 
 ```
 1. 请求/响应 (Request/Response) — 同步模式，适合快速任务
@@ -188,7 +220,9 @@ Client ◄── POST webhook_url ── Server (完成通知)
 
 ---
 
-## 七、协议栈：JSON-RPC 2.0 over HTTP(S)
+<a id="s07"></a>
+
+## 07 · 协议栈：JSON-RPC 2.0 over HTTP(S)
 
 ```
 ┌───────────────────────────┐
@@ -219,9 +253,11 @@ Client ◄── POST webhook_url ── Server (完成通知)
 
 ---
 
-## 八、跨框架协作架构实战
+<a id="s08"></a>
 
-### 8.1 场景设计
+## 08 · 跨框架协作架构实战
+
+### 场景设计
 
 ```
 用户: "分析上季度销售数据并生成报告"
@@ -235,7 +271,7 @@ Client ◄── POST webhook_url ── Server (完成通知)
   └────────────┘   └────────────┘
 ```
 
-### 8.2 A2A 客户端实现
+### A2A 客户端实现
 
 ```python
 import httpx, json, uuid
@@ -284,7 +320,7 @@ class A2AClient:
             return (await client.post(self.agent_url, json=payload, headers=self.headers)).json()
 ```
 
-### 8.3 协调者 Agent
+### 协调者 Agent
 
 ```python
 from langchain_openai import ChatOpenAI
@@ -321,7 +357,7 @@ class CoordinatorAgent:
         return str(response)
 ```
 
-### 8.4 FastAPI A2A 服务端
+### FastAPI A2A 服务端
 
 ```python
 from fastapi import FastAPI, Request
@@ -371,7 +407,9 @@ async def handle_jsonrpc(request: Request):
 
 ---
 
-## 九、核心价值总结
+<a id="s09"></a>
+
+## 09 · 核心价值总结
 
 | # | 价值 | 说明 |
 |---|------|------|
@@ -384,13 +422,22 @@ async def handle_jsonrpc(request: Request):
 
 ---
 
-## 十一、动手练习
+<a id="s10"></a>
+
+## 10 · 动手练习
 
 ### 练习1: 实现翻译 Agent Card
+
 设计多语言翻译 Agent 的 Agent Card JSON，支持中英日三种语言翻译，声明流式能力。
 
 ### 练习2: 实现 SSE 流式服务端
+
 扩展 FastAPI 服务端，实现 `tasks/sendSubscribe` 方法，支持 SSE 流式返回任务进度。
 
 ### 练习3: 多 Agent 协作流水线
+
 实现3个 Agent 的文档处理流水线（解析→分析→格式化），用 A2A 协议连接。
+
+---
+
+[← 上一篇 · 多 Agent 协作架构](Day04-多Agent架构模式.md) · [本单元目录](../../CATALOG.md#unit-24) · [下一篇 · Agent 短期与长期记忆 →](Day06-Agent记忆系统设计.md)

@@ -1,11 +1,32 @@
-## Go 项目结构与工程化实践
+# Go 项目分层与工程化
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [17 Go 服务开发与部署](../../CATALOG.md#unit-17) · 第 06 课
+
+> **学习目标**　把一个新接口拆到处理层、业务层和存储层。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 标准 Go 项目布局](#s01)
+- [02 · Clean Architecture 在 Go 中的实现](#s02)
+- [03 · 依赖注入（Wire）](#s03)
+- [04 · 配置管理（Viper）](#s04)
+- [05 · 结构化日志（Zap）](#s05)
+- [06 · 错误处理模式](#s06)
+- [07 · Makefile 构建自动化](#s07)
+- [08 · 测试策略](#s08)
+- [09 · golangci-lint 配置](#s09)
+
+</details>
 
 > 良好的项目结构和工程化实践是 Go 项目长期可维护的基石。本篇覆盖标准项目布局、Clean Architecture、依赖注入、配置管理、日志、错误处理、构建自动化与测试策略，帮助你构建 **生产级 Go 应用**。
-> 相关主题：[[Day09-Gin框架实战]] | [[Day14-Go服务Docker与K8s部署]] | [[Day26-Go可观测性]]
+> **延伸阅读**　[Gin 路由与中间件](Day09-Gin框架实战.md) | [Go 服务容器化与 Kubernetes 部署](Day14-Go服务Docker与K8s部署.md) | [Go 服务可观测性](Day26-Go可观测性.md)
 
 ---
 
-### 一、标准 Go 项目布局
+<a id="s01"></a>
+
+## 01 · 标准 Go 项目布局
 
 ```mermaid
 graph TD
@@ -66,7 +87,9 @@ myproject/
 
 ---
 
-### 二、Clean Architecture 在 Go 中的实现
+<a id="s02"></a>
+
+## 02 · Clean Architecture 在 Go 中的实现
 
 ```mermaid
 graph LR
@@ -143,7 +166,9 @@ func (s *UserService) GetUser(ctx context.Context, id int64) (*model.User, error
 
 ---
 
-### 三、依赖注入（Wire）
+<a id="s03"></a>
+
+## 03 · 依赖注入（Wire）
 
 ```go
 // internal/wire/wire.go — Wire 依赖注入定义
@@ -195,7 +220,9 @@ wire ./internal/wire/
 
 ---
 
-### 四、配置管理（Viper）
+<a id="s04"></a>
+
+## 04 · 配置管理（Viper）
 
 ```go
 // internal/config/config.go — 配置结构定义
@@ -262,7 +289,9 @@ func Load(configPath string) (*Config, error) {
 
 ---
 
-### 五、结构化日志（Zap）
+<a id="s05"></a>
+
+## 05 · 结构化日志（Zap）
 
 ```go
 // pkg/logger/logger.go — Zap 日志封装
@@ -319,7 +348,9 @@ func NewLogger(level, format string) (*zap.Logger, error) {
 
 ---
 
-### 六、错误处理模式
+<a id="s06"></a>
+
+## 06 · 错误处理模式
 
 | 模式 | 说明 | 适用场景 |
 |------|------|---------|
@@ -379,7 +410,9 @@ func errorHandler(c *gin.Context, err error) {
 
 ---
 
-### 七、Makefile 构建自动化
+<a id="s07"></a>
+
+## 07 · Makefile 构建自动化
 
 ```makefile
 # Makefile — Go 项目构建自动化
@@ -435,7 +468,9 @@ clean:
 
 ---
 
-### 八、测试策略
+<a id="s08"></a>
+
+## 08 · 测试策略
 
 ```mermaid
 pyramid
@@ -506,7 +541,9 @@ func TestUserService_GetUser(t *testing.T) {
 
 ---
 
-### 九、golangci-lint 配置
+<a id="s09"></a>
+
+## 09 · golangci-lint 配置
 
 ```yaml
 # .golangci.yml — 静态分析配置
@@ -540,3 +577,7 @@ issues:
       linters:
         - errcheck
 ```
+
+---
+
+[← 上一篇 · Go 与消息队列、缓存集成](Day12-Go中间件集成.md) · [本单元目录](../../CATALOG.md#unit-17) · [下一篇 · Go 服务容器化与 Kubernetes 部署 →](Day14-Go服务Docker与K8s部署.md)

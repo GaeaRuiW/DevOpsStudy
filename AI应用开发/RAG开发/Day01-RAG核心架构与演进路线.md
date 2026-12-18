@@ -1,13 +1,29 @@
-## Day 01 - RAG 核心架构与演进路线
+# RAG 检索增强生成流程
 
-> **前置知识**: Python 基础、LLM 基本概念、API 调用经验
-> **核心关键词**: RAG、Retrieval-Augmented Generation、向量检索、Prompt 工程
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [23 RAG 检索与评估](../../CATALOG.md#unit-23) · 第 01 课
 
----
+> **学习目标**　把一次问答拆成索引、检索和生成三个阶段。
 
-### 1. 为什么需要 RAG？—— LLM 的两大致命问题
+<details>
+<summary>本篇目录 · 9 节</summary>
 
-#### 1.1 幻觉 (Hallucination)
+- [01 · 为什么需要 RAG？—— LLM 的两大致命问题](#s01)
+- [02 · RAG 核心思想：先搜索，再生成](#s02)
+- [03 · RAG 三阶段 Pipeline：索引 → 检索 → 生成](#s03)
+- [04 · RAG 演进路线：Naive → Advanced → Modular](#s04)
+- [05 · RAG vs Fine-tuning 对比](#s05)
+- [06 · RAG 核心挑战](#s06)
+- [07 · 2025-2026 RAG 技术全景](#s07)
+- [08 · 完整代码示例：OpenAI + ChromaDB 最小 RAG](#s08)
+- [09 · 知识地图总结](#s09)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要 RAG？—— LLM 的两大致命问题
+
+### 幻觉 (Hallucination)
 
 LLM 会**一本正经地胡说八道**，生成看似合理但完全错误的内容：
 
@@ -20,7 +36,7 @@ LLM:  "张三教授在2024年发表了《深度学习在量子计算中的应用
 > **根本原因**: LLM 是概率模型，它学到的是"什么词大概率跟在什么词后面"，
 > 而不是"什么是事实"。它没有知识验证机制。
 
-#### 1.2 知识截断 (Knowledge Cutoff)
+### 知识截断 (Knowledge Cutoff)
 
 ```
 GPT-4o 训练数据截止: 2024年初
@@ -36,7 +52,9 @@ LLM:    "抱歉，我的训练数据截止到..."  ← 无法回答
 
 ---
 
-### 2. RAG 核心思想：先搜索，再生成
+<a id="s02"></a>
+
+## 02 · RAG 核心思想：先搜索，再生成
 
 > **RAG = 开卷考试**
 > 闭卷考试 → 纯 LLM，靠记忆回答（容易记错）
@@ -53,7 +71,7 @@ RAG:
               [ LLM + 检索到的上下文 ] ──→ 有据可依的回答
 ```
 
-#### 2.1 RAG 论文起源
+### RAG 论文起源
 
 > **RAG 概念首次提出**: Meta (Facebook AI Research), 2020
 > 论文: "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
@@ -68,7 +86,9 @@ RAG:
 
 ---
 
-### 3. RAG 三阶段 Pipeline：索引 → 检索 → 生成
+<a id="s03"></a>
+
+## 03 · RAG 三阶段 Pipeline：索引 → 检索 → 生成
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -86,7 +106,7 @@ RAG:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-#### 3.1 Phase 1: Indexing（离线索引阶段）
+### Phase 1: Indexing（离线索引阶段）
 
 这是 **离线预处理** 阶段，把文档转换为可被检索的格式。
 
@@ -167,7 +187,7 @@ collection.add(
 )
 ```
 
-#### 3.2 Phase 2: Retrieval（在线检索阶段）
+### Phase 2: Retrieval（在线检索阶段）
 
 用户提问时，实时从向量库中找到最相关的文档片段。
 
@@ -208,7 +228,7 @@ for doc, score in zip(results["documents"][0], results["distances"][0]):
     print("---")
 ```
 
-#### 3.3 Phase 3: Generation（增强生成阶段）
+### Phase 3: Generation（增强生成阶段）
 
 将检索到的文档片段注入 Prompt，让 LLM 基于事实回答。
 
@@ -245,7 +265,9 @@ print(response.choices[0].message.content)
 
 ---
 
-### 4. RAG 演进路线：Naive → Advanced → Modular
+<a id="s04"></a>
+
+## 04 · RAG 演进路线：Naive → Advanced → Modular
 
 > **时间线 (2020-2026)**
 > 2020: Meta 提出 RAG 概念
@@ -254,7 +276,7 @@ print(response.choices[0].message.content)
 > 2025: Modular RAG 兴起，Agent 化趋势明显
 > 2026: Agentic RAG + GraphRAG 成为前沿方向
 
-#### 4.1 Naive RAG（朴素 RAG）
+### Naive RAG（朴素 RAG）
 
 最简单的"索引→检索→生成"流水线，也是大多数教程的起点。
 
@@ -272,7 +294,7 @@ Query → Embedding → Vector Search → Top-K docs → LLM → Answer
 | 冗余/矛盾    | 检索到的多个文档互相矛盾                     | 不同版本的规则文档                      |
 | Prompt 粗糙 | 简单拼接上下文，没有指引 LLM 如何使用            | LLM 忽略检索内容，自由发挥               |
 
-#### 4.2 Advanced RAG（进阶 RAG）
+### Advanced RAG（进阶 RAG）
 
 在 Naive RAG 基础上，在检索 **前** 和 **后** 增加优化环节。
 
@@ -314,7 +336,7 @@ Query → Embedding → Vector Search → Top-K docs → LLM → Answer
 | Post-Retrieval | Compression      | 压缩上下文，去除冗余信息                        |
 | Generation     | Citation         | 生成时标注信息来源                           |
 
-#### 4.3 Modular RAG（模块化 RAG）
+### Modular RAG（模块化 RAG）
 
 2025 年的趋势：将 RAG 视为由可编排模块组成的系统。
 
@@ -348,7 +370,9 @@ Query → Embedding → Vector Search → Top-K docs → LLM → Answer
 
 ---
 
-### 5. RAG vs Fine-tuning 对比
+<a id="s05"></a>
+
+## 05 · RAG vs Fine-tuning 对比
 
 | 维度             | RAG                      | Fine-tuning              |
 |----------------|--------------------------|--------------------------|
@@ -378,9 +402,11 @@ Query → Embedding → Vector Search → Top-K docs → LLM → Answer
 
 ---
 
-### 6. RAG 核心挑战
+<a id="s06"></a>
 
-#### 6.1 语义鸿沟 (Semantic Gap)
+## 06 · RAG 核心挑战
+
+### 语义鸿沟 (Semantic Gap)
 
 ```
 用户查询: "这个系统怎么用？"        (口语化、模糊)
@@ -390,7 +416,7 @@ Query → Embedding → Vector Search → Top-K docs → LLM → Answer
 解决: 查询改写、HyDE、同义词扩展
 ```
 
-#### 6.2 粒度不匹配 (Granularity Mismatch)
+### 粒度不匹配 (Granularity Mismatch)
 
 ```
 用户需要: 一个精确的数字 (比如 "2024年Q3营收")
@@ -400,7 +426,7 @@ LLM 可能忽略关键数字，回答不精准
 解决: 细粒度分块 + Metadata 标注 + 多级索引
 ```
 
-#### 6.3 信息散落 (Information Scattering)
+### 信息散落 (Information Scattering)
 
 ```
 用户问: "总结示例项目2024年的战略方向"
@@ -410,7 +436,7 @@ LLM 可能忽略关键数字，回答不精准
 解决: 多轮检索、Graph RAG、Map-Reduce 策略
 ```
 
-#### 6.4 上下文窗口限制与 "Lost in the Middle" 效果
+### 上下文窗口限制与 "Lost in the Middle" 效果
 
 > **Lost in the Middle** (Liu et al., 2023):
 > LLM 更关注上下文的 **开头** 和 **结尾**，中间部分的信息容易被忽略。
@@ -434,7 +460,9 @@ LLM 可能忽略关键数字，回答不精准
 
 ---
 
-### 7. 2025-2026 RAG 技术全景
+<a id="s07"></a>
+
+## 07 · 2025-2026 RAG 技术全景
 
 | 技术方向           | 核心思想                                | 代表工作/工具             |
 |----------------|-------------------------------------|---------------------|
@@ -448,7 +476,9 @@ LLM 可能忽略关键数字，回答不精准
 
 ---
 
-### 8. 完整代码示例：OpenAI + ChromaDB 最小 RAG
+<a id="s08"></a>
+
+## 08 · 完整代码示例：OpenAI + ChromaDB 最小 RAG
 
 ```python
 """
@@ -545,7 +575,9 @@ if __name__ == "__main__":
 
 ---
 
-### 10. 知识地图总结
+<a id="s09"></a>
+
+## 09 · 知识地图总结
 
 ```
 RAG 核心架构
@@ -576,5 +608,6 @@ RAG 核心架构
     └── Multimodal RAG
 ```
 
-> **下一天预告**: Day 02 将深入文本分块策略（6种方法对比）和 Embedding 模型选型，
-> 这是决定 RAG 系统检索质量的关键基础环节。
+---
+
+[← 学习路线](../../README.md) · [本单元目录](../../CATALOG.md#unit-23) · [下一篇 · 文本分块与嵌入模型选型 →](Day02-文本分块与Embedding模型选型.md)

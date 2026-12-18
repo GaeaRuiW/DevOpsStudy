@@ -1,11 +1,29 @@
-## sync 包与并发原语 —— Go 并发编程的底层武器库
+# sync 包与并发原语
 
->
-> **关联主题**：[[锁]]、[[分布式锁]]、[[Day01-goroutine与GMP调度]]、[[Day02-channel与CSP并发模型]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [16 Go 并发与语言基础](../../CATALOG.md#unit-16) · 第 03 课
+
+> **学习目标**　共享状态、等待任务和一次性初始化各该选什么工具？
+
+<details>
+<summary>本篇目录 · 7 节</summary>
+
+- [01 · sync.Mutex：互斥锁](#s01)
+- [02 · sync.RWMutex：读写锁](#s02)
+- [03 · sync.WaitGroup：等待一组 goroutine 完成](#s03)
+- [04 · sync.Once：只执行一次](#s04)
+- [05 · sync.Map：并发安全的 map](#s05)
+- [06 · sync.Pool：对象复用，减少 GC 压力](#s06)
+- [07 · 并发原语选型决策表](#s07)
+
+</details>
+
+> **延伸阅读**　[锁](../../基础概念/锁.md)、[分布式锁](../分布式系统/分布式锁.md)、[goroutine 与 GMP 调度模型](Day01-goroutine与GMP调度.md)、[channel 与 CSP 并发模型](Day02-channel与CSP并发模型.md)
 
 ---
 
-### 一、sync.Mutex：互斥锁
+<a id="s01"></a>
+
+## 01 · sync.Mutex：互斥锁
 
 `sync.Mutex` 是 Go 中最基础的锁，保证同一时刻只有一个 goroutine 进入临界区。
 
@@ -20,7 +38,7 @@ func increment() {
 }
 ```
 
-#### 正常模式 vs 饥饿模式
+### 正常模式 vs 饥饿模式
 
 ```mermaid
 stateDiagram-v2
@@ -48,7 +66,9 @@ stateDiagram-v2
 
 ---
 
-### 二、sync.RWMutex：读写锁
+<a id="s02"></a>
+
+## 02 · sync.RWMutex：读写锁
 
 读多写少的场景，用 `RWMutex` 比 `Mutex` 更高效：
 
@@ -76,7 +96,9 @@ func updateConfig(key, val string) {
 
 ---
 
-### 三、sync.WaitGroup：等待一组 goroutine 完成
+<a id="s03"></a>
+
+## 03 · sync.WaitGroup：等待一组 goroutine 完成
 
 ```go
 var wg sync.WaitGroup
@@ -100,7 +122,9 @@ wg.Wait() // 阻塞，直到计数器归零
 
 ---
 
-### 四、sync.Once：只执行一次
+<a id="s04"></a>
+
+## 04 · sync.Once：只执行一次
 
 ```go
 var once sync.Once
@@ -115,7 +139,7 @@ func GetDB() *sql.DB {
 }
 ```
 
-#### 底层实现
+### 底层实现
 
 ```go
 type Once struct {
@@ -143,9 +167,11 @@ func (o *Once) doSlow(f func()) {
 
 ---
 
-### 五、sync.Map：并发安全的 map
+<a id="s05"></a>
 
-#### 内部双 map 架构
+## 05 · sync.Map：并发安全的 map
+
+### 内部双 map 架构
 
 ```mermaid
 graph TB
@@ -169,7 +195,9 @@ graph TB
 
 ---
 
-### 六、sync.Pool：对象复用，减少 GC 压力
+<a id="s06"></a>
+
+## 06 · sync.Pool：对象复用，减少 GC 压力
 
 ```go
 var bufPool = sync.Pool{
@@ -194,7 +222,9 @@ func handleRequest() {
 
 ---
 
-### 七、并发原语选型决策表
+<a id="s07"></a>
+
+## 07 · 并发原语选型决策表
 
 | 需求 | 推荐原语 |
 |------|---------|
@@ -208,3 +238,7 @@ func handleRequest() {
 | **原子计数器** | `sync/atomic` |
 | **goroutine 间传递数据** | channel |
 | **取消/超时传播** | context |
+
+---
+
+[← 上一篇 · channel 与 CSP 并发模型](Day02-channel与CSP并发模型.md) · [本单元目录](../../CATALOG.md#unit-16) · [下一篇 · context 与任务取消 →](Day04-context包.md)

@@ -1,12 +1,33 @@
-## 微服务通信与服务发现
+# Go 微服务通信与服务发现
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 08 课
+
+> **学习目标**　依赖实例发生变化时，调用端如何更新可用地址？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 同步 vs 异步通信模式](#s01)
+- [02 · 服务发现模式](#s02)
+- [03 · 注册中心对比](#s03)
+- [04 · 负载均衡策略](#s04)
+- [05 · 服务注册与发现 Go 实现（etcd）](#s05)
+- [06 · API Gateway 模式](#s06)
+- [07 · Service Mesh（服务网格）](#s07)
+- [08 · 健康检查与故障检测](#s08)
+- [09 · 通信模式选择决策树](#s09)
+
+</details>
 
 > 微服务架构中，服务之间的**通信方式**和**服务发现机制**是系统稳定运行的基石。同步调用适合实时性要求高的场景，异步消息适合解耦与削峰。服务发现让调用方能够动态获取目标服务的地址，配合负载均衡策略实现高可用。本文涵盖通信模式、注册中心、负载均衡、API Gateway、Service Mesh 等核心知识点。
 >
-> 相关主题：[[Day10-gRPC与Protobuf]] | [[Day24-Go限流熔断降级]] | [[Day26-Go可观测性]] | [[Kubernetes]]
+> **延伸阅读**　[gRPC 与 Protobuf 接口设计](Day10-gRPC与Protobuf.md) | [Go 限流、熔断与降级](Day24-Go限流熔断降级.md) | [Go 服务可观测性](Day26-Go可观测性.md) | [Kubernetes](../../DevOps/kubernetes/kubectl%20apply%20全链路.md)
 
 ---
 
-### 1. 同步 vs 异步通信模式
+<a id="s01"></a>
+
+## 01 · 同步 vs 异步通信模式
 
 ```mermaid
 graph LR
@@ -28,7 +49,9 @@ graph LR
 
 ---
 
-### 2. 服务发现模式
+<a id="s02"></a>
+
+## 02 · 服务发现模式
 
 ```mermaid
 graph TB
@@ -54,7 +77,9 @@ graph TB
 
 ---
 
-### 3. 注册中心对比
+<a id="s03"></a>
+
+## 03 · 注册中心对比
 
 | 特性 | Consul | etcd | Nacos | ZooKeeper |
 |------|--------|------|-------|-----------|
@@ -67,7 +92,9 @@ graph TB
 
 ---
 
-### 4. 负载均衡策略
+<a id="s04"></a>
+
+## 04 · 负载均衡策略
 
 ```mermaid
 graph LR
@@ -88,7 +115,7 @@ graph LR
 | 最少连接 | 选择当前连接数最少的节点 | 长连接场景 |
 | P2C | 随机选两个取负载低的 | gRPC 默认策略 |
 
-#### Go 实现一致性哈希
+### Go 实现一致性哈希
 
 ```go
 package balancer
@@ -147,7 +174,9 @@ func (c *ConsistentHash) Get(key string) string {
 
 ---
 
-### 5. 服务注册与发现 Go 实现（etcd）
+<a id="s05"></a>
+
+## 05 · 服务注册与发现 Go 实现（etcd）
 
 ```go
 package discovery
@@ -233,7 +262,9 @@ func (r *ServiceRegistry) Watch(ctx context.Context, name string) clientv3.Watch
 
 ---
 
-### 6. API Gateway 模式
+<a id="s06"></a>
+
+## 06 · API Gateway 模式
 
 ```mermaid
 graph TB
@@ -258,7 +289,9 @@ graph TB
 
 ---
 
-### 7. Service Mesh（服务网格）
+<a id="s07"></a>
+
+## 07 · Service Mesh（服务网格）
 
 ```mermaid
 graph LR
@@ -285,7 +318,9 @@ graph LR
 
 ---
 
-### 8. 健康检查与故障检测
+<a id="s08"></a>
+
+## 08 · 健康检查与故障检测
 
 ```go
 package health
@@ -354,7 +389,9 @@ func (c *Checker) Handler() http.HandlerFunc {
 
 ---
 
-### 9. 通信模式选择决策树
+<a id="s09"></a>
+
+## 09 · 通信模式选择决策树
 
 ```mermaid
 graph TD
@@ -367,3 +404,7 @@ graph TD
     Q3 -->|是| Kafka[Kafka - 分区有序]
     Q3 -->|否| NATS[NATS/RabbitMQ - 简单高效]
 ```
+
+---
+
+[← 上一篇 · Go 接口表示与反射](Day21-interface与反射.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go 分布式事务与一致性 →](Day23-分布式事务与一致性.md)

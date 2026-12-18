@@ -1,14 +1,30 @@
-# Day04 - KV Cache 优化与推理加速
+# KV Cache 复用与推理加速
 
-> 本篇是 AI Infra 7 天系列第 4 天，聚焦 LLM 推理中最核心的性能瓶颈：Attention 计算与 KV Cache 管理。
-> 从 FlashAttention 的 IO 感知优化，到注意力架构演进 (MHA → MQA → GQA → MLA)，
-> 再到 Speculative Decoding、Prefill-Decode 分离等前沿加速技术，系统掌握推理加速全栈知识。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [22 AI 基础设施与平台设计](../../CATALOG.md#unit-22) · 第 04 课
 
----
+> **学习目标**　共享长前缀的请求怎样减少重复计算？
 
-## 1. Attention 机制回顾
+<details>
+<summary>本篇目录 · 10 节</summary>
 
-### 1.1 Self-Attention 核心公式
+- [01 · Attention 机制回顾](#s01)
+- [02 · FlashAttention: IO 感知的精确注意力](#s02)
+- [03 · 注意力架构优化: MHA → MQA → GQA → MLA](#s03)
+- [04 · DeepSeek 架构深度解析](#s04)
+- [05 · KV Cache 优化技术](#s05)
+- [06 · Speculative Decoding (投机解码)](#s06)
+- [07 · Prefill-Decode 分离 (PD Disaggregation)](#s07)
+- [08 · 长上下文优化](#s08)
+- [09 · 综合实战: 优化配置参考](#s09)
+- [10 · 知识图谱](#s10)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · Attention 机制回顾
+
+### Self-Attention 核心公式
 
 标准 Scaled Dot-Product Attention 的数学表达：
 
@@ -41,7 +57,7 @@ def scaled_dot_product_attention(Q, K, V, mask=None):
     return output, attn_weights
 ```
 
-### 1.2 计算复杂度分析
+### 计算复杂度分析
 
 | 操作 | 计算复杂度 | 内存复杂度 | 说明 |
 |------|-----------|-----------|------|
@@ -53,7 +69,7 @@ def scaled_dot_product_attention(Q, K, V, mask=None):
 > **关键瓶颈**: 当序列长度 n = 128K 时，attention 矩阵大小为 128K × 128K ≈ 16G 个元素，
 > 以 FP16 存储需要 ~32GB 显存。这就是为什么长上下文推理极其昂贵。
 
-### 1.3 为什么 Attention 是推理瓶颈
+### 为什么 Attention 是推理瓶颈
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -109,9 +125,11 @@ print(f"KV Cache 大小: {size / 1e9:.1f} GB")
 
 ---
 
-## 2. FlashAttention: IO 感知的精确注意力
+<a id="s02"></a>
 
-### 2.1 GPU 内存层次结构
+## 02 · FlashAttention: IO 感知的精确注意力
+
+### GPU 内存层次结构
 
 > 理解 FlashAttention 之前，必须先理解 GPU 的内存层级：
 
@@ -144,7 +162,7 @@ print(f"KV Cache 大小: {size / 1e9:.1f} GB")
 └──────────────────────────────────────────────────────────┘
 ```
 
-### 2.2 FlashAttention v1 (Dao et al., 2022)
+### FlashAttention v1 (Dao et al., 2022)
 
 **核心思想**: 标准 Attention 的瓶颈不是计算量，而是 **HBM ↔ SRAM 之间的数据搬运 (IO)**。
 
@@ -225,7 +243,7 @@ def online_softmax_attention_block(Q_block, K_block, V_block,
 > **核心优势**: FlashAttention 是 **exact attention** — 数学结果与标准实现完全一致，
 > 只是通过改变计算顺序 (tiling) 减少了内存访问，是纯粹的 IO 优化。
 
-### 2.3 FlashAttention v2 (2023)
+### FlashAttention v2 (2023)
 
 FlashAttention v2 在 v1 基础上的关键改进：
 
@@ -236,7 +254,7 @@ FlashAttention v2 在 v1 基础上的关键改进：
 | Warp 分配 | 4 warps 分担 QK^T 和 PV | 每个 warp 独立计算 | 减少 warp 间通信 |
 | 前向速度 | ~0.5x 理论峰值 | ~0.7x 理论峰值 | A100 达 230 TFLOPS |
 
-### 2.4 FlashAttention v3 (2024)
+### FlashAttention v3 (2024)
 
 针对 **NVIDIA Hopper 架构 (H100)** 的深度优化：
 
@@ -258,7 +276,7 @@ FlashAttention 版本演进:
    理论峰值                理论峰值                理论峰值
 ```
 
-### 2.5 FlashInfer: 推理专用注意力 Kernel 库
+### FlashInfer: 推理专用注意力 Kernel 库
 
 **FlashInfer** 是专为 LLM 推理优化的注意力 kernel 库，被 **vLLM** 和 **SGLang** 使用。
 
@@ -289,9 +307,11 @@ FlashAttention 版本演进:
 
 ---
 
-## 3. 注意力架构优化: MHA → MQA → GQA → MLA
+<a id="s03"></a>
 
-### 3.1 MHA (Multi-Head Attention) — 标准架构
+## 03 · 注意力架构优化: MHA → MQA → GQA → MLA
+
+### MHA (Multi-Head Attention) — 标准架构
 
 ```
 Multi-Head Attention (MHA):
@@ -343,7 +363,7 @@ class MultiHeadAttention(torch.nn.Module):
         return output, (K, V)
 ```
 
-### 3.2 MQA (Multi-Query Attention) — 极致压缩
+### MQA (Multi-Query Attention) — 极致压缩
 
 > **MQA** (Google, 2019): 所有 Query heads 共享同一组 K, V。
 
@@ -392,7 +412,7 @@ class MultiQueryAttention(torch.nn.Module):
 
 代表模型: **PaLM**, **Falcon-40B/180B**, **StarCoder**
 
-### 3.3 GQA (Grouped-Query Attention) — 平衡之选
+### GQA (Grouped-Query Attention) — 平衡之选
 
 > **GQA** (Google, 2023): 将 Query heads 分组，每组共享一个 K, V head。
 
@@ -455,7 +475,7 @@ class GroupedQueryAttention(torch.nn.Module):
 # 405B: n_heads=128, n_kv_heads=8 → KV Cache 减少 16x
 ```
 
-### 3.4 MLA (Multi-Latent Attention) — DeepSeek 创新
+### MLA (Multi-Latent Attention) — DeepSeek 创新
 
 > **MLA** (DeepSeek V2, 2024): 通过低秩压缩将 KV 投影到低维潜在空间，
 > 只需缓存极小的 latent vector，实现比 MQA 更小的 KV Cache 且不损失质量。
@@ -538,7 +558,7 @@ class MultiLatentAttention(torch.nn.Module):
 # MLA 进一步压缩了 4x!
 ```
 
-### 3.5 架构对比总结
+### 架构对比总结
 
 | 架构 | KV Cache / token / layer | 代表模型 | 特点 |
 |------|-------------------------|---------|------|
@@ -555,11 +575,13 @@ class MultiLatentAttention(torch.nn.Module):
 
 ---
 
-## 3.5 DeepSeek 架构深度解析
+<a id="s04"></a>
+
+## 04 · DeepSeek 架构深度解析
 
 > 前面 §3.4 介绍了 MLA 的数学原理。本节从工程视角全面拆解 DeepSeek 架构的三大核心创新——**FlashMLA、DeepSeekMoE、Multi-Token Prediction**——以及围绕它们构建的开源基础设施。
 
-### 3.5.1 DeepSeek 架构总览
+### DeepSeek 架构总览
 
 **演进路线**:
 
@@ -605,9 +627,9 @@ DeepSeek V1 (2024.01)          DeepSeek V2 (2024.05)          DeepSeek V3 (2024.
 
 ---
 
-### 3.5.2 FlashMLA — MLA 的高性能推理 Kernel
+### FlashMLA — MLA 的高性能推理 Kernel
 
-> DeepSeek 开源 Day 1 发布。FlashMLA 是专门为 MLA decode 阶段优化的 CUDA kernel，将 MLA 的 latent vector 解压缩与 FlashAttention 的分块计算融合，避免中间结果 materialization。
+> DeepSeek 开源 22.01 发布。FlashMLA 是专门为 MLA decode 阶段优化的 CUDA kernel，将 MLA 的 latent vector 解压缩与 FlashAttention 的分块计算融合，避免中间结果 materialization。
 
 **为什么需要 FlashMLA？**
 
@@ -689,7 +711,7 @@ output, softmax_lse = flash_mla.flash_mla_decode(
 
 ---
 
-### 3.5.3 DeepSeekMoE — 细粒度混合专家
+### DeepSeekMoE — 细粒度混合专家
 
 > DeepSeekMoE 通过**更细粒度的专家划分**和**共享专家机制**，在保持模型质量的前提下大幅降低计算成本。
 
@@ -776,7 +798,7 @@ class DeepSeekMoERouter(nn.Module):
 
 ---
 
-### 3.5.4 Multi-Token Prediction (MTP)
+### Multi-Token Prediction (MTP)
 
 > 标准自回归模型每步只预测下一个 token。MTP 让模型同时预测未来多个 token，既提升训练信号密度，又可在推理时作为 Speculative Decoding 的 Draft Model。
 
@@ -888,7 +910,7 @@ def mtp_speculative_decode(model, input_ids, gamma=2):
 
 ---
 
-### 3.5.5 DeepEP — 专家并行通信库
+### DeepEP — 专家并行通信库
 
 > MoE 推理需要跨 GPU 的 All-to-All 通信将 token 发送到对应专家所在的 GPU。DeepEP 针对这一瓶颈做了深度优化。
 
@@ -930,7 +952,7 @@ DeepEP 重叠方式:
 
 ---
 
-### 3.5.6 DeepSeek 开源生态一览
+### DeepSeek 开源生态一览
 
 | 项目 | 功能定位 | 关键特性 | 链接 |
 |------|---------|---------|------|
@@ -945,9 +967,11 @@ DeepEP 重叠方式:
 
 ---
 
-## 4. KV Cache 优化技术
+<a id="s05"></a>
 
-### 4.1 PagedAttention (vLLM)
+## 05 · KV Cache 优化技术
+
+### PagedAttention (vLLM)
 
 > **PagedAttention** 借鉴操作系统的虚拟内存分页机制，解决 KV Cache 的内存碎片问题。
 
@@ -1022,7 +1046,7 @@ class BlockTable:
             current_blocks.append(new_block)
 ```
 
-### 4.2 Prefix Caching (前缀缓存)
+### Prefix Caching (前缀缓存)
 
 > 当多个请求共享相同前缀时 (如 system prompt, few-shot examples)，缓存并复用前缀的 KV Cache。
 
@@ -1074,7 +1098,7 @@ SGLang RadixAttention — 基数树管理 KV Cache:
 新请求自动匹配最长前缀, 复用已有 KV
 ```
 
-### 4.3 KV Cache 量化
+### KV Cache 量化
 
 > 将 KV Cache 从 FP16 量化到 FP8/INT8，直接将 KV Cache 显存减半。
 
@@ -1102,7 +1126,7 @@ SGLang RadixAttention — 基数树管理 KV Cache:
 | INT8 | 50% | 小 | 长上下文场景 |
 | INT4 | 25% | 中等 | 极端显存受限 |
 
-### 4.4 KV Cache Offloading (卸载)
+### KV Cache Offloading (卸载)
 
 > 将不常访问的 KV Cache 从 GPU 显存卸载到 CPU 内存甚至 SSD。
 
@@ -1136,7 +1160,7 @@ KV Cache 分层存储:
 - 超长上下文 (128K-1M tokens)，KV Cache 超出 GPU 显存
 - 可接受一定延迟换取能力扩展
 
-### 4.5 KV Cache 淘汰策略 (Eviction)
+### KV Cache 淘汰策略 (Eviction)
 
 当 KV Cache 超出预算时，选择性地丢弃不重要的 KV 对：
 
@@ -1194,9 +1218,11 @@ StreamingLLM 可视化:
 
 ---
 
-## 5. Speculative Decoding (投机解码)
+<a id="s06"></a>
 
-### 5.1 核心思想
+## 06 · Speculative Decoding (投机解码)
+
+### 核心思想
 
 > 自回归解码的瓶颈：每步只生成 1 个 token，GPU 算力严重浪费。
 > 投机解码的直觉：用小模型 "猜" 多个 token，大模型 "一次性验证"。
@@ -1222,7 +1248,7 @@ Speculative Decoding:
   总计: 135ms 生成 4 tokens (33.75ms/token, ~3x 加速!)
 ```
 
-### 5.2 数学保证: 修改拒绝采样
+### 数学保证: 修改拒绝采样
 
 > **关键性质**: 投机解码 **数学上保证** 输出分布与原始大模型完全一致。
 
@@ -1288,7 +1314,7 @@ def speculative_decoding_step(
 > P(accept x and output x) + P(reject and resample x) = p_target(x)
 > 即无论 token 是被接受还是被修正重采样，最终的边际分布都等于大模型分布。
 
-### 5.3 Acceptance Rate 与加速比
+### Acceptance Rate 与加速比
 
 ```python
 # 加速比的理论分析
@@ -1328,7 +1354,7 @@ def expected_speedup(acceptance_rate, k, t_draft, t_target):
 | Temperature | 低温 α 更高 | T=0 (greedy) 时 α 最高 |
 | 猜测长度 k | k 越大, 后面的 α 越低 | 通常 k=3~5 最优 |
 
-### 5.4 投机解码的变体
+### 投机解码的变体
 
 ```
 投机解码变体对比:
@@ -1355,7 +1381,7 @@ def expected_speedup(acceptance_rate, k, t_draft, t_target):
 └────────────────┴──────────────────────┴──────────────────┘
 ```
 
-### 5.5 vLLM 中使用投机解码
+### vLLM 中使用投机解码
 
 ```bash
 # 方式 1: 独立 Draft 模型
@@ -1385,9 +1411,11 @@ vllm serve meta-llama/Llama-3.1-8B \
 
 ---
 
-## 6. Prefill-Decode 分离 (PD Disaggregation)
+<a id="s07"></a>
 
-### 6.1 为什么要分离
+## 07 · Prefill-Decode 分离 (PD Disaggregation)
+
+### 为什么要分离
 
 > Prefill 和 Decode 阶段有截然不同的计算特征，混合部署导致互相干扰。
 
@@ -1425,7 +1453,7 @@ GPU 0: [Prefill A][Decode A..........][Prefill B][Decode B...]
 3. 两种负载模式无法各自优化 → 整体效率低下
 ```
 
-### 6.2 DistServe (OSDI 2024)
+### DistServe (OSDI 2024)
 
 > **DistServe**: 业界首个系统性的 PD 分离方案。
 
@@ -1470,7 +1498,7 @@ DistServe 架构:
 | TTFT 抖动 | 大 | 小 | Prefill 不被 Decode 阻塞 |
 | TPOT 抖动 | 大 | 小 | Decode 不被 Prefill 打断 |
 
-### 6.3 KV Cache 传输的挑战
+### KV Cache 传输的挑战
 
 ```python
 # PD 分离的核心挑战: KV Cache 传输
@@ -1503,7 +1531,7 @@ def kv_transfer_analysis():
 kv_transfer_analysis()
 ```
 
-### 6.4 TaiChi (2025) 与 Mooncake
+### TaiChi (2025) 与 Mooncake
 
 **TaiChi**: 动态在 disaggregation (分离) 和 aggregation (聚合) 之间切换：
 - 负载高时: 分离部署以提升吞吐
@@ -1515,7 +1543,7 @@ kv_transfer_analysis()
 - 全局 KV Cache 池 (分布式存储)
 - 专门的 KV Cache Transfer Engine
 
-### 6.5 生产环境部署
+### 生产环境部署
 
 ```bash
 # vLLM 实验性支持 PD 分离 (v0.8+)
@@ -1557,9 +1585,11 @@ NIXL: NVIDIA Inter-node eXchange Library
 
 ---
 
-## 7. 长上下文优化
+<a id="s08"></a>
 
-### 7.1 长上下文的挑战
+## 08 · 长上下文优化
+
+### 长上下文的挑战
 
 ```
 序列长度与资源消耗的关系:
@@ -1573,7 +1603,7 @@ seq_len     Attention 计算    KV Cache (70B, GQA-8)
   1M        1T 操作             ~335.5 GB   ← 需要特殊优化
 ```
 
-### 7.2 Ring Attention
+### Ring Attention
 
 > 将长序列的 attention 计算分布到多个 GPU 上，每个 GPU 只处理一部分。
 
@@ -1598,7 +1628,7 @@ Step 4: 结合 Online Softmax 合并结果
 - 理论上可支持无限长上下文
 ```
 
-### 7.3 稀疏注意力机制
+### 稀疏注意力机制
 
 ```
 Sliding Window + Global Tokens (Longformer 风格):
@@ -1625,7 +1655,7 @@ T12 (G)   ●   ●   ●   ●   ●   ●   ●   ●   ●   ●   ●   ●
 其中 w = 窗口大小, g = global token 数量
 ```
 
-### 7.4 Context Compression (上下文压缩)
+### Context Compression (上下文压缩)
 
 ```python
 # 长上下文压缩策略
@@ -1662,7 +1692,7 @@ class HierarchicalCompression:
         return torch.cat(compressed, dim=-2)
 ```
 
-### 7.5 长上下文优化总结
+### 长上下文优化总结
 
 | 技术 | 原理 | 优势 | 劣势 |
 |------|------|------|------|
@@ -1675,9 +1705,11 @@ class HierarchicalCompression:
 
 ---
 
-## 8. 综合实战: 优化配置参考
+<a id="s09"></a>
 
-### 8.1 不同场景的推荐配置
+## 09 · 综合实战: 优化配置参考
+
+### 不同场景的推荐配置
 
 ```python
 # 场景 1: 在线聊天服务 (低延迟优先)
@@ -1721,7 +1753,7 @@ long_context_config = {
 }
 ```
 
-### 8.2 性能指标速查
+### 性能指标速查
 
 ```
 关键性能指标:
@@ -1748,7 +1780,9 @@ long_context_config = {
 
 ---
 
-## 知识图谱
+<a id="s10"></a>
+
+## 10 · 知识图谱
 
 ```
                         KV Cache 优化与推理加速 知识图谱
@@ -1804,4 +1838,8 @@ long_context_config = {
 
 ---
 
-> **Day04 核心收获**: 推理加速是一个从硬件 (IO 感知) → 算法 (注意力架构) → 系统 (KV Cache 管理) → 策略 (投机解码、PD 分离) 的全栈优化问题。FlashAttention 解决 "怎么算更快"，GQA/MLA 解决 "存什么更少"，PagedAttention 解决 "怎么管理更高效"，Speculative Decoding 解决 "怎么少算几次"，PD Disaggregation 解决 "怎么部署更合理"。
+> **22.04 核心收获**: 推理加速是一个从硬件 (IO 感知) → 算法 (注意力架构) → 系统 (KV Cache 管理) → 策略 (投机解码、PD 分离) 的全栈优化问题。FlashAttention 解决 "怎么算更快"，GQA/MLA 解决 "存什么更少"，PagedAttention 解决 "怎么管理更高效"，Speculative Decoding 解决 "怎么少算几次"，PD Disaggregation 解决 "怎么部署更合理"。
+
+---
+
+[← 上一篇 · GPTQ、AWQ、GGUF 与 FP8 部署](Day03-模型量化技术-GPTQ-AWQ-GGUF-FP8.md) · [本单元目录](../../CATALOG.md#unit-22) · [下一篇 · 分布式训练与参数高效微调 →](Day05-分布式训练与参数高效微调.md)

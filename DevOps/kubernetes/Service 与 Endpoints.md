@@ -1,15 +1,31 @@
-## 微服务导航仪 —— VIP 幻象与 Endpoints 实体
+# Service 与后端地址的关联
 
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [08 Kubernetes 服务与网络](../../CATALOG.md#unit-08) · 第 03 课
 
-### 一、Service：永不改变的虚拟前台
+> **学习目标**　标签匹配正确但服务没有可用后端时，还该检查什么？
 
-#### 1. 痛点
+<details>
+<summary>本篇目录 · 5 节</summary>
 
-[[Pod]] 是"牛马（Cattle）"，随时生灭，IP 飘忽不定。前端应用不可能追着 Pod IP 的变化改配置。
+- [01 · Service：永不改变的虚拟前台](#s01)
+- [02 · Endpoints：真正的幕后花名册](#s02)
+- [03 · EndpointSlice：超大规模集群的救星](#s03)
+- [04 · 全景：一个请求的服务发现之旅](#s04)
+- [05 · AI Infra 视角](#s05)
 
-#### 2. 解法
+</details>
 
-K8s 引入 [[Service]]。它通过 **Label Selector**（如 `app=vllm-backend`）圈定一批 Pod，分配一个**永不变化**的 ClusterIP（VIP）和集群内 DNS 域名（`<svc>.<ns>.svc.cluster.local`）。前端只需无脑把请求发给这个 VIP 即可。
+<a id="s01"></a>
+
+## 01 · Service：永不改变的虚拟前台
+
+### 痛点
+
+[Pod](Pod.md) 是"牛马（Cattle）"，随时生灭，IP 飘忽不定。前端应用不可能追着 Pod IP 的变化改配置。
+
+### 解法
+
+K8s 引入 [Service](Service.md)。它通过 **Label Selector**（如 `app=vllm-backend`）圈定一批 Pod，分配一个**永不变化**的 ClusterIP（VIP）和集群内 DNS 域名（`<svc>.<ns>.svc.cluster.local`）。前端只需无脑把请求发给这个 VIP 即可。
 
 ```yaml
 apiVersion: v1
@@ -25,7 +41,7 @@ spec:
   type: ClusterIP             # 默认类型：集群内可达
 ```
 
-#### 3. 架构师认知：ClusterIP 是一个彻底的"假 IP"
+### 架构师认知：ClusterIP 是一个彻底的"假 IP"
 
 ```mermaid
 graph LR
@@ -41,9 +57,9 @@ graph LR
 - 它完全是 Linux 内核的 **netfilter/iptables**（或 IPVS）规则"伪造"出来的拦截标识。
 - 当数据包目的地址命中 ClusterIP 时，内核做 **DNAT（目的地址转换）**，将目的 IP 改写为后端某个真实 Pod IP，完成负载均衡。
 
-> **与 [[LVS与Nginx|LVS]] 的联系**：[[kube-proxy]] 的 IPVS 模式本质就是内核态的 LVS。ClusterIP 就是 LVS 里的 VIP，后端 Pod 就是 Real Server。详见 [[kube-proxy 与内核转发]]。
+> **与 [LVS](../网络/LVS与Nginx.md) 的联系**：[kube-proxy](kube-proxy.md) 的 IPVS 模式本质就是内核态的 LVS。ClusterIP 就是 LVS 里的 VIP，后端 Pod 就是 Real Server。详见 [kube-proxy 与内核转发](kube-proxy%20与内核转发.md)。
 
-#### 4. Service 的五种类型
+### Service 的五种类型
 
 | 类型 | 可达范围 | 说明 |
 |------|---------|------|
@@ -55,13 +71,15 @@ graph LR
 
 ---
 
-### 二、Endpoints：真正的幕后花名册
+<a id="s02"></a>
 
-#### 1. 底层真相
+## 02 · Endpoints：真正的幕后花名册
 
-[[Service]] 只是个逻辑定义。真正决定流量去向的是 **[[Endpoints]]** 对象——一张动态维护的"Pod IP 花名册"。
+### 底层真相
 
-#### 2. 维护机制
+[Service](Service.md) 只是个逻辑定义。真正决定流量去向的是 **[Endpoints](Endpoints.md)** 对象——一张动态维护的"Pod IP 花名册"。
+
+### 维护机制
 
 ```mermaid
 sequenceDiagram
@@ -87,33 +105,35 @@ sequenceDiagram
 
 | 步骤 | 负责人 | 说明 |
 |------|--------|------|
-| Pod 启动 + Readiness Probe 通过 | [[Kubelet]] | 只有探针绿灯，Pod 才算"能接客" |
-| IP 写入 Endpoints | **Endpoint Controller** | 通过 [[Kube-APIServer 与 etcd\|List-Watch]] 监听 Pod 状态，自动维护花名册 |
-| 刷新转发规则 | **[[kube-proxy]]** | Watch Endpoints 变更 → 更新 iptables / IPVS 规则（详见 [[kube-proxy 与内核转发]]） |
+| Pod 启动 + Readiness Probe 通过 | [Kubelet](Kubelet.md) | 只有探针绿灯，Pod 才算"能接客" |
+| IP 写入 Endpoints | **Endpoint Controller** | 通过 [List-Watch](Kube-APIServer%20与%20etcd.md) 监听 Pod 状态，自动维护花名册 |
+| 刷新转发规则 | **[kube-proxy](kube-proxy.md)** | Watch Endpoints 变更 → 更新 iptables / IPVS 规则（详见 [kube-proxy 与内核转发](kube-proxy%20与内核转发.md)） |
 | Pod 崩溃 / 探针失败 | Endpoint Controller | 秒级从 Endpoints 踢除，新流量不再路由到坏 Pod |
 
 > **Readiness Probe 在此链路中的决定性作用**：它是 Pod 进入 Endpoints 的"门票"。没有 Readiness Probe 或探针未通过，Pod 的 IP 永远不会出现在转发列表中。
 
-#### 3. kube-proxy：每个节点上的规则刷新器
+### kube-proxy：每个节点上的规则刷新器
 
-[[kube-proxy]] 运行在集群**每个 Node** 上，Watch [[Endpoints]] 的变化并刷新本机的内核转发规则：
+[kube-proxy](kube-proxy.md) 运行在集群**每个 Node** 上，Watch [Endpoints](Endpoints.md) 的变化并刷新本机的内核转发规则：
 
 | 模式 | 原理 | 适用规模 |
 |------|------|---------|
 | **iptables**（默认） | 为每个 Service + Endpoints 生成 iptables DNAT 规则链 | 中小集群（<1000 Service） |
-| **IPVS** | 使用内核态 [[LVS与Nginx\|LVS]] 模块，哈希表查找 | 大规模集群（规则更新 O(1)） |
+| **IPVS** | 使用内核态 [LVS](../网络/LVS与Nginx.md) 模块，哈希表查找 | 大规模集群（规则更新 O(1)） |
 
 > iptables 模式下，规则数随 Service 数量**线性增长**，每次更新需要全量重写规则链——大集群会导致规则刷新延迟飙升。切换到 IPVS 模式后，规则存储在内核哈希表中，查找和更新均为 O(1)。
 
 ---
 
-### 三、EndpointSlice：超大规模集群的救星
+<a id="s03"></a>
 
-#### 痛点
+## 03 · EndpointSlice：超大规模集群的救星
 
-早期 K8s 中，一个 Service 背后若有 **1 万个 Pod**，则 1 万条 IP 全塞在一个巨大的 Endpoints 对象里。任何一个 Pod 状态变化 → 整个 Endpoints 对象被完整更新 → 通过 [[Kube-APIServer 与 etcd\|APIServer]] 分发给所有节点 → **网络风暴 + APIServer 性能灾难**。
+### 痛点
 
-#### 解法：EndpointSlice（K8s 1.21+ 标配）
+早期 K8s 中，一个 Service 背后若有 **1 万个 Pod**，则 1 万条 IP 全塞在一个巨大的 Endpoints 对象里。任何一个 Pod 状态变化 → 整个 Endpoints 对象被完整更新 → 通过 [APIServer](Kube-APIServer%20与%20etcd.md) 分发给所有节点 → **网络风暴 + APIServer 性能灾难**。
+
+### 解法：EndpointSlice（K8s 1.21+ 标配）
 
 ```mermaid
 graph TB
@@ -143,7 +163,9 @@ graph TB
 
 ---
 
-### 四、全景：一个请求的服务发现之旅
+<a id="s04"></a>
+
+## 04 · 全景：一个请求的服务发现之旅
 
 ```mermaid
 graph LR
@@ -164,10 +186,16 @@ graph LR
 
 ---
 
-### 五、AI Infra 视角
+<a id="s05"></a>
+
+## 05 · AI Infra 视角
 
 1. **推理服务的 Readiness Probe**：大模型推理服务（vLLM / TGI）加载权重需要数分钟。必须配置 Readiness Probe（如 HTTP `/health`），在权重加载完毕前不让流量打入——否则用户会收到 503。Probe 通过后 Endpoint Controller 才会把 Pod 加入花名册。
 
-2. **Headless Service + StatefulSet**：分布式训练（PyTorch DDP / DeepSpeed）需要 Worker 之间直接通信。使用 **Headless Service**（`clusterIP: None`），DNS 直接返回每个 Pod 的真实 IP，Worker 可以互相寻址。配合 [[StatefulSet]] 保证 Pod 名称稳定（`worker-0`、`worker-1`...）。
+2. **Headless Service + StatefulSet**：分布式训练（PyTorch DDP / DeepSpeed）需要 Worker 之间直接通信。使用 **Headless Service**（`clusterIP: None`），DNS 直接返回每个 Pod 的真实 IP，Worker 可以互相寻址。配合 [StatefulSet](StatefulSet.md) 保证 Pod 名称稳定（`worker-0`、`worker-1`...）。
 
 3. **EndpointSlice 监控**：万卡训练集群中 Pod 频繁上下线，应监控 EndpointSlice 的分发延迟（`endpoint_slice_controller_syncs_total`），避免控制面成为瓶颈。
+
+---
+
+[← 上一篇 · Endpoints 与后端地址](Endpoints.md) · [本单元目录](../../CATALOG.md#unit-08) · [下一篇 · kube-proxy 与服务转发 →](kube-proxy.md)

@@ -1,12 +1,32 @@
-## Go可观测性
+# Go 服务可观测性
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 12 课
+
+> **学习目标**　沿着一次请求关联日志、指标与追踪信息。
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 可观测性三大支柱](#s01)
+- [02 · 结构化日志（zap）](#s02)
+- [03 · 请求日志中间件](#s03)
+- [04 · Prometheus 指标埋点](#s04)
+- [05 · 分布式链路追踪（OpenTelemetry）](#s05)
+- [06 · SLI / SLO / SLA](#s06)
+- [07 · Go pprof 性能分析](#s07)
+- [08 · 可观测性技术栈总览](#s08)
+
+</details>
 
 > 可观测性（Observability）是指通过系统的外部输出来理解其内部状态的能力。由**日志（Logs）**、**指标（Metrics）**、**链路追踪（Traces）**三大支柱组成。在微服务架构中，一个请求可能经过多个服务，良好的可观测性体系是排障和性能优化的基础。本文涵盖三大支柱的 Go 实现、OpenTelemetry 集成、Prometheus 埋点、以及 SLI/SLO 实践。
 >
-> 相关主题：[[Day13-Go项目结构与工程化]] | [[Day22-微服务通信与服务发现]] | [[Day14-Go服务Docker与K8s部署]] | [[Prometheus]]
+> **延伸阅读**　[Go 项目分层与工程化](Day13-Go项目结构与工程化.md) | [Go 微服务通信与服务发现](Day22-微服务通信与服务发现.md) | [Go 服务容器化与 Kubernetes 部署](Day14-Go服务Docker与K8s部署.md) | [Prometheus](../../DevOps/可观测性/SLO与PromQL深度.md)
 
 ---
 
-### 1. 可观测性三大支柱
+<a id="s01"></a>
+
+## 01 · 可观测性三大支柱
 
 ```mermaid
 graph TB
@@ -32,7 +52,9 @@ graph TB
 
 ---
 
-### 2. 结构化日志（zap）
+<a id="s02"></a>
+
+## 02 · 结构化日志（zap）
 
 ```go
 package logging
@@ -99,7 +121,9 @@ func example() {
 
 ---
 
-### 3. 请求日志中间件
+<a id="s03"></a>
+
+## 03 · 请求日志中间件
 
 ```go
 package middleware
@@ -148,7 +172,9 @@ func (w *responseWrapper) WriteHeader(code int) {
 
 ---
 
-### 4. Prometheus 指标埋点
+<a id="s04"></a>
+
+## 04 · Prometheus 指标埋点
 
 ```mermaid
 graph LR
@@ -233,7 +259,9 @@ func RegisterMetricsEndpoint(mux *http.ServeMux) {
 
 ---
 
-### 5. 分布式链路追踪（OpenTelemetry）
+<a id="s05"></a>
+
+## 05 · 分布式链路追踪（OpenTelemetry）
 
 ```mermaid
 graph LR
@@ -352,7 +380,9 @@ func callPaymentService(ctx context.Context, tracer trace.Tracer) {
 
 ---
 
-### 6. SLI / SLO / SLA
+<a id="s06"></a>
+
+## 06 · SLI / SLO / SLA
 
 ```mermaid
 graph LR
@@ -402,7 +432,9 @@ groups:
 
 ---
 
-### 7. Go pprof 性能分析
+<a id="s07"></a>
+
+## 07 · Go pprof 性能分析
 
 ```go
 package main
@@ -439,7 +471,9 @@ func main() {
 
 ---
 
-### 8. 可观测性技术栈总览
+<a id="s08"></a>
+
+## 08 · 可观测性技术栈总览
 
 ```mermaid
 graph TB
@@ -467,3 +501,7 @@ graph TB
 | Jaeger/Tempo | 链路追踪存储与查询 | OpenTelemetry SDK |
 | Loki | 日志聚合与查询 | 容器标准输出 |
 | Alertmanager | 告警路由、去重、通知 | Prometheus 告警规则 |
+
+---
+
+[← 上一篇 · Go 缓存设计与并发回源](Day25-Go缓存设计.md) · [本单元目录](../../CATALOG.md#unit-18) · [选择下一条路线 →](../../README.md)

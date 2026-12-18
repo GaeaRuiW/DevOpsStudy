@@ -1,19 +1,34 @@
-## Day 03 - Reflection 与自我修正循环
+# Reflection 与自我修正
 
-> **Keywords**: Reflection, Self-Correction, Reflexion, 生成-批评-改进, Critic Agent
-> **Prerequisites**: Day01-02 ReAct 和 Plan-and-Execute 模式
-> **Learning Goal**: 掌握基于反思的迭代改进循环，让 Agent 输出质量持续提升
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [25 Agent 执行循环](../../CATALOG.md#unit-25) · 第 03 课
 
----
+> **学习目标**　如何把验证结果反馈给下一轮修正？
 
-### 1. 为什么需要 Reflection
+<details>
+<summary>本篇目录 · 9 节</summary>
 
-#### 1.1 LLM 的第一次输出往往不够好
+- [01 · 为什么需要 Reflection](#s01)
+- [02 · 基本 Reflection 模式](#s02)
+- [03 · Reflexion (Shinn et al., 2023)](#s03)
+- [04 · ReflAct 模式：Reflection + ReAct](#s04)
+- [05 · 实现方法比较](#s05)
+- [06 · 退出条件（至关重要！）](#s06)
+- [07 · LangGraph 实现：带 Reflection 的文章写作](#s07)
+- [08 · 常见陷阱](#s08)
+- [09 · 知识图谱总结](#s09)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要 Reflection
+
+### LLM 的第一次输出往往不够好
 
 LLM 的生成是**一次性的自回归过程**——从左到右逐 token 生成，没有"回头修改"的能力。
 这意味着：前面写错了后面跟着错、缺少全局审视、无法像人类一样"先写草稿再修改"。
 
-#### 1.2 人类的写作过程
+### 人类的写作过程
 
 ```
 人类写作:  草稿 → 审视 → 修改 → 再审视 → 最终版
@@ -27,9 +42,11 @@ Reflection 的目标: 让 LLM 也能 "写草稿 → 审视 → 修改 → 再审
 
 ---
 
-### 2. 基本 Reflection 模式
+<a id="s02"></a>
 
-#### 2.1 Generate → Critique → Revise 循环
+## 02 · 基本 Reflection 模式
+
+### Generate → Critique → Revise 循环
 
 ```
             ┌──────────────────────────────────────────┐
@@ -51,14 +68,14 @@ Reflection 的目标: 让 LLM 也能 "写草稿 → 审视 → 修改 → 再审
 > 而不是 Agent（LLM 自主控制流程）。因为"生成→评估→条件循环"的控制流是开发者预定义的，
 > LLM 只负责生成和评估，不负责决定流程走向。
 
-#### 2.2 两种实现方式
+### 两种实现方式
 
 | 方式 | 说明 | 优点 | 缺点 |
 |------|------|------|------|
 | **双 Agent** | Generator + Critic 是不同的 LLM 调用/提示 | 批评更客观 | 成本翻倍 |
 | **自我反思** | 同一个 LLM 先生成后自评 | 成本低 | 可能"自我陶醉" |
 
-#### 2.3 最简实现
+### 最简实现
 
 ```python
 from openai import OpenAI
@@ -114,14 +131,16 @@ result = reflection_loop("写一个 Python 装饰器教程，面向初学者")
 
 ---
 
-### 3. Reflexion (Shinn et al., 2023)
+<a id="s03"></a>
 
-#### 3.1 论文概述
+## 03 · Reflexion (Shinn et al., 2023)
+
+### 论文概述
 
 Reflexion 出自论文 *"Reflexion: Language Agents with Verbal Reinforcement Learning"*。
 核心创新：Agent 不仅反思当前输出，还把**过去的失败经验和反思**存入记忆，避免重复犯错。
 
-#### 3.2 三大组件
+### 三大组件
 
 | 组件 | 说明 | 类比 |
 |------|------|------|
@@ -129,7 +148,7 @@ Reflexion 出自论文 *"Reflexion: Language Agents with Verbal Reinforcement Le
 | **Evaluator (评估者)** | 评估 Actor 的输出质量 | 阅卷老师 |
 | **Self-Reflection (自我反思)** | 分析失败原因，生成文字反思 | 考生看错题本 |
 
-#### 3.3 Reflexion 循环 ASCII 图
+### Reflexion 循环 ASCII 图
 
 ```
   ┌─────────────────────────────────────────────────┐
@@ -143,7 +162,7 @@ Reflexion 出自论文 *"Reflexion: Language Agents with Verbal Reinforcement Le
   └─────────────────────────────────────────────────┘
 ```
 
-#### 3.4 与基本 Reflection 的关键区别
+### 与基本 Reflection 的关键区别
 
 ```
 基本 Reflection:
@@ -157,7 +176,7 @@ Reflexion:
 关键: Reflexion 有跨尝试的"错题本"记忆
 ```
 
-#### 3.5 Reflexion 实现
+### Reflexion 实现
 
 ```python
 class ReflexionMemory:
@@ -212,7 +231,9 @@ def reflexion_agent(task: str, max_trials: int = 3) -> str:
 
 ---
 
-### 4. ReflAct 模式：Reflection + ReAct
+<a id="s04"></a>
+
+## 04 · ReflAct 模式：Reflection + ReAct
 
 ```
 外层: Reflection 循环 (检查最终结果质量)
@@ -250,9 +271,11 @@ def reflact_agent(
 
 ---
 
-### 5. 实现方法比较
+<a id="s05"></a>
 
-#### 方法一：双 LLM 调用（Generator + Critic）
+## 05 · 实现方法比较
+
+### 方法一：双 LLM 调用（Generator + Critic）
 
 ```python
 # Generator 和 Critic 使用不同的 system prompt
@@ -261,7 +284,7 @@ generator_result = llm_call(system="你是创作者...", user=task)
 critic_result = llm_call(system="你是严格审稿人...", user=generator_result)
 ```
 
-#### 方法二：结构化自评
+### 方法二：结构化自评
 
 ```python
 from pydantic import BaseModel
@@ -284,7 +307,7 @@ response = client.beta.chat.completions.parse(
 eval_result = response.choices[0].message.parsed
 ```
 
-#### 方法三：外部验证器（最可靠）
+### 方法三：外部验证器（最可靠）
 
 ```python
 import subprocess
@@ -323,7 +346,9 @@ Anthropic 推荐的评估器优先级:
 
 ---
 
-### 6. 退出条件（至关重要！）
+<a id="s06"></a>
+
+## 06 · 退出条件（至关重要！）
 
 > **没有退出条件的 Reflection = 无限循环 + 无限花钱**
 
@@ -361,7 +386,9 @@ class ReflectionController:
 
 ---
 
-### 7. LangGraph 实现：带 Reflection 的文章写作
+<a id="s07"></a>
+
+## 07 · LangGraph 实现：带 Reflection 的文章写作
 
 ```python
 from typing import TypedDict
@@ -427,9 +454,11 @@ result = app.invoke({
 
 ---
 
-### 8. 常见陷阱
+<a id="s08"></a>
 
-#### 8.1 过度修正 (Over-correction)
+## 08 · 常见陷阱
+
+### 过度修正 (Over-correction)
 
 ```
 第 1 轮: 通俗易懂  → 批评"可以更学术"
@@ -439,7 +468,7 @@ result = app.invoke({
 
 **解决方案**: Critic prompt 要求"渐进式改进"而非"颠覆式修改"。
 
-#### 8.2 自我陶醉 (Sycophantic Self-Evaluation)
+### 自我陶醉 (Sycophantic Self-Evaluation)
 
 ```
 LLM 自评: "准确性 9/10，完整性 9/10..."  ← 自己给自己高分
@@ -448,7 +477,7 @@ LLM 自评: "准确性 9/10，完整性 9/10..."  ← 自己给自己高分
 
 **解决方案**: 外部验证器、要求"至少列出 3 个改进点"、用不同 LLM 做 Critic。
 
-#### 8.3 成本爆炸
+### 成本爆炸
 
 ```
 每轮 = Generator(1次) + Critic(1次) = 2 次 LLM 调用
@@ -459,10 +488,12 @@ LLM 自评: "准确性 9/10，完整性 9/10..."  ← 自己给自己高分
 
 ---
 
-### 10. 知识图谱总结
+<a id="s09"></a>
+
+## 09 · 知识图谱总结
 
 ```
-Day 03: Reflection 与自我修正循环
+25.03: Reflection 与自我修正循环
          │
          ├── 基本 Reflection
          │     ├── Generate → Critique → Revise 循环
@@ -484,7 +515,11 @@ Day 03: Reflection 与自我修正循环
          ├── 常见陷阱: 过度修正 / 自我陶醉 / 成本爆炸
          │
          └── 连接
-               ├── ← Day01: ReAct 作为内层执行
-               ├── ← Day02: Reflection 检查计划质量
-               └── → Day04: 模式组合 + 生产级实践
+               ├── ← 25.01: ReAct 作为内层执行
+               ├── ← 25.02: Reflection 检查计划质量
+               └── → 25.04: 模式组合 + 生产级实践
 ```
+
+---
+
+[← 上一篇 · Plan-and-Execute 任务规划](Day02-Plan-and-Execute模式.md) · [本单元目录](../../CATALOG.md#unit-25) · [下一篇 · Agent 循环控制与生产实践 →](Day04-高级模式与生产实践.md)

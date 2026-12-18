@@ -1,16 +1,31 @@
-## Day 06 - GraphRAG 知识图谱增强
+# GraphRAG 与多跳检索
 
-> **关键词**: GraphRAG, Knowledge Graph, 实体-关系, 社区检测, Multi-hop Reasoning, Neo4j
-> **前置知识**: Day01-05 RAG pipeline、向量检索、重排序、自纠正检索、基本图论概念
-> **学习目标**: 理解图增强 RAG 的原理，掌握多跳推理与全局摘要的实现方法
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [23 RAG 检索与评估](../../CATALOG.md#unit-23) · 第 06 课
 
----
+> **学习目标**　哪些问题需要沿实体关系查找多份证据？
 
-### 1. 为什么需要 GraphRAG —— 向量检索的局限性
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 为什么需要 GraphRAG —— 向量检索的局限性](#s01)
+- [02 · Microsoft GraphRAG 架构 (2024)](#s02)
+- [03 · Local Search vs Global Search](#s03)
+- [04 · LazyGraphRAG (2025)](#s04)
+- [05 · 知识图谱构建实战](#s05)
+- [06 · Graph + Vector 混合检索](#s06)
+- [07 · 完整 GraphRAG Pipeline 示例](#s07)
+- [08 · 2025-2026 前沿趋势](#s08)
+- [09 · 知识地图总结](#s09)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要 GraphRAG —— 向量检索的局限性
 
 标准向量 RAG 在两类问题上表现很差：
 
-#### 1.1 多跳推理 (Multi-hop Reasoning)
+### 多跳推理 (Multi-hop Reasoning)
 
 ```
 问题: "张三所在组织的负责人毕业于哪所大学？"
@@ -34,7 +49,7 @@
   张三 → 团队甲 → 李四 → 示例大学 ✓
 ```
 
-#### 1.2 全局摘要 (Global Summarization)
+### 全局摘要 (Global Summarization)
 
 ```
 问题: "这1000篇论文的主要研究方向有哪些？"
@@ -62,7 +77,9 @@ GraphRAG 的解决方案:
 
 ---
 
-### 2. Microsoft GraphRAG 架构 (2024)
+<a id="s02"></a>
+
+## 02 · Microsoft GraphRAG 架构 (2024)
 
 Microsoft 在 2024 年提出的 GraphRAG 是目前最具影响力的方案：
 
@@ -128,9 +145,11 @@ Microsoft 在 2024 年提出的 GraphRAG 是目前最具影响力的方案：
 
 ---
 
-### 3. Local Search vs Global Search
+<a id="s03"></a>
 
-#### 3.1 Local Search (局部搜索)
+## 03 · Local Search vs Global Search
+
+### Local Search (局部搜索)
 
 ```
 查询: "团队甲的5G技术有哪些创新？"
@@ -145,7 +164,7 @@ Microsoft 在 2024 年提出的 GraphRAG 是目前最具影响力的方案：
 类似传统 RAG，但额外提供了图结构上下文
 ```
 
-#### 3.2 Global Search (全局搜索)
+### Global Search (全局搜索)
 
 ```
 查询: "这批文档涉及哪些主要技术领域？"
@@ -169,7 +188,9 @@ Microsoft 在 2024 年提出的 GraphRAG 是目前最具影响力的方案：
 
 ---
 
-### 4. LazyGraphRAG (2025)
+<a id="s04"></a>
+
+## 04 · LazyGraphRAG (2025)
 
 > **核心优化**: 不要一开始就构建完整的知识图谱，而是按需增量构建。
 
@@ -192,9 +213,11 @@ LazyGraphRAG:
 
 ---
 
-### 5. 知识图谱构建实战
+<a id="s05"></a>
 
-#### 5.1 用 LLM 提取实体和关系
+## 05 · 知识图谱构建实战
+
+### 用 LLM 提取实体和关系
 
 ```python
 """使用 LLM 从文本中提取实体和关系"""
@@ -248,7 +271,7 @@ print(json.dumps(result, ensure_ascii=False, indent=2))
 # relationships: 示例研究员-担任负责人→研究组甲, 研究组甲-开发→模型甲, 示例研究员-就读于→示例高校, 机构乙-投资→研究组甲
 ```
 
-#### 5.2 存储到 Neo4j
+### 存储到 Neo4j
 
 ```python
 """将提取的实体和关系存入 Neo4j 图数据库"""
@@ -293,7 +316,7 @@ kg = KnowledgeGraphStore("bolt://localhost:7687", "neo4j", "password")
 kg.store_extraction(result)
 ```
 
-#### 5.3 Cypher 查询示例
+### Cypher 查询示例
 
 ```cypher
 -- 查找某人就读的大学
@@ -318,7 +341,9 @@ ORDER BY communityId;
 
 ---
 
-### 6. Graph + Vector 混合检索
+<a id="s06"></a>
+
+## 06 · Graph + Vector 混合检索
 
 ```
 用户查询: "研究组甲开发的模型甲有哪些能力？"
@@ -373,7 +398,9 @@ class GraphVectorHybridRetriever:
 
 ---
 
-### 7. 完整 GraphRAG Pipeline 示例
+<a id="s07"></a>
+
+## 07 · 完整 GraphRAG Pipeline 示例
 
 ```python
 """简化版 GraphRAG Pipeline"""
@@ -466,7 +493,9 @@ class SimpleGraphRAG:
 
 ---
 
-### 8. 2025-2026 前沿趋势
+<a id="s08"></a>
+
+## 08 · 2025-2026 前沿趋势
 
 | 方向 | 说明 | 代表工作 |
 |------|------|---------|
@@ -479,10 +508,12 @@ class SimpleGraphRAG:
 
 ---
 
-### 10. 知识地图总结
+<a id="s09"></a>
+
+## 09 · 知识地图总结
 
 ```
-Day 06 知识地图
+23.06 知识地图
 │
 ├── 向量RAG的局限
 │   ├── 多跳推理: 需要关系链式遍历
@@ -512,4 +543,4 @@ Day 06 知识地图
 
 ---
 
-> **下一讲预告**: Day 07 将进入 Agentic RAG 与 RAG 评估体系，学习 Agent 驱动的智能检索和系统化的 RAG 评估方法论。
+[← 上一篇 · Self-RAG 与 CRAG 检索纠错](Day05-Self-RAG与CRAG自纠正检索.md) · [本单元目录](../../CATALOG.md#unit-23) · [下一篇 · Agentic RAG 与评估体系 →](Day07-Agentic-RAG与RAG评估体系.md)

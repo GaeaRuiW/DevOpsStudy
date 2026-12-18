@@ -1,13 +1,29 @@
-# Day07 - LLMOps 生产运维与边缘部署
+# LLMOps 与边缘部署
 
-> 系列: AI Infra 7 天学习计划 | 第 7 天 (终章)
-> 主题: LLMOps 全生命周期管理、可观测性、成本控制、安全合规与边缘/本地部署
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [22 AI 基础设施与平台设计](../../CATALOG.md#unit-22) · 第 07 课
 
----
+> **学习目标**　如何观测模型版本切换后的质量、延迟与成本？
 
-## 1. LLMOps 概述
+<details>
+<summary>本篇目录 · 9 节</summary>
 
-### 1.1 从 MLOps 到 LLMOps 的演进
+- [01 · LLMOps 概述](#s01)
+- [02 · Prompt 工程与版本管理](#s02)
+- [03 · LLM 评估体系](#s03)
+- [04 · 可观测性 (Observability)](#s04)
+- [05 · 成本控制](#s05)
+- [06 · 安全与合规](#s06)
+- [07 · 边缘与本地部署](#s07)
+- [08 · CI/CD for LLM Applications](#s08)
+- [09 · 知识图谱](#s09)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · LLMOps 概述
+
+### 从 MLOps 到 LLMOps 的演进
 
 > 传统 MLOps 关注的是"训练 → 部署 → 监控"这条流水线。
 > LLMOps 则更关注"Prompt → 评估 → 路由 → 安全 → 成本"这套新范式。
@@ -19,7 +35,7 @@
 
 LLMOps 是 MLOps 的延伸和特化, 专门为大语言模型应用的开发、部署和运维提供系统化方法论。
 
-### 1.2 LLMOps 与 MLOps 的关键区别
+### LLMOps 与 MLOps 的关键区别
 
 | 维度 | 传统 MLOps | LLMOps |
 |------|-----------|--------|
@@ -32,7 +48,7 @@ LLMOps 是 MLOps 的延伸和特化, 专门为大语言模型应用的开发、�
 | **部署单元** | 模型 Serving Container | Prompt Chain + Agent Pipeline |
 | **迭代速度** | 天/周级别 (需重训练) | 分钟/小时级别 (改 Prompt) |
 
-### 1.3 LLMOps 七阶段生命周期
+### LLMOps 七阶段生命周期
 
 LLM 应用从构思到生产运行, 需要经历七个关键阶段:
 
@@ -44,7 +60,7 @@ LLM 应用从构思到生产运行, 需要经历七个关键阶段:
 6. **Cost Control** - Token 优化、模型路由、缓存策略
 7. **Guardrails & Safety** - 内容审核、PII 脱敏、注入防护
 
-### 1.4 LLMOps 生命周期全景图
+### LLMOps 生命周期全景图
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -69,9 +85,11 @@ LLM 应用从构思到生产运行, 需要经历七个关键阶段:
 
 ---
 
-## 2. Prompt 工程与版本管理
+<a id="s02"></a>
 
-### 2.1 Prompt 即配置 (Prompt as Configuration)
+## 02 · Prompt 工程与版本管理
+
+### Prompt 即配置 (Prompt as Configuration)
 
 > 在 LLM 应用中, Prompt 就是你的"模型"。改 Prompt 比改代码更频繁, 影响更直接。
 
@@ -80,7 +98,7 @@ LLM 应用从构思到生产运行, 需要经历七个关键阶段:
 - 类比: 传统应用的配置文件 (application.yaml) → LLM 应用的 Prompt 模板文件
 - Prompt 变更应该有审批流程, 就像代码变更有 Code Review
 
-### 2.2 Prompt 版本管理策略
+### Prompt 版本管理策略
 
 **方案一: Git-Based (推荐起步方案)**
 
@@ -185,7 +203,7 @@ rendered = manager.render(
 | **Humanloop** | 评估+管理一体化 | 需要协作评估的团队 |
 | **自建** | 数据库存储, API 拉取 | 大型企业 |
 
-### 2.3 Prompt 模板引擎
+### Prompt 模板引擎
 
 ```python
 """Prompt 模板引擎对比"""
@@ -226,7 +244,7 @@ rendered = jinja_template.render(
 # {{role}}, {{#context}}...{{/context}}  逻辑更简单
 ```
 
-### 2.4 A/B 测试 Prompt 变更
+### A/B 测试 Prompt 变更
 
 ```python
 """Prompt A/B 测试框架"""
@@ -295,12 +313,14 @@ class PromptABTester:
 
 ---
 
-## 3. LLM 评估体系
+<a id="s03"></a>
+
+## 03 · LLM 评估体系
 
 > LLM 评估是 LLMOps 最核心也最困难的环节。
 > 不像分类模型有明确的准确率, 语言生成的质量评估本质上是主观的。
 
-### 3.1 离线评估 (Offline Evaluation)
+### 离线评估 (Offline Evaluation)
 
 **标准基准测试:**
 
@@ -375,7 +395,7 @@ def regression_test(prompt_v1_results: dict, prompt_v2_results: dict, threshold:
     print("回归测试通过!")
 ```
 
-### 3.2 LLM-as-Judge
+### LLM-as-Judge
 
 > 用一个更强的模型 (GPT-4o) 来评估另一个模型的输出, 是目前最流行的自动评估方法。
 
@@ -472,7 +492,7 @@ def judge_pairwise(question: str, answer_a: str, answer_b: str) -> dict:
     return json.loads(response.choices[0].message.content)
 ```
 
-### 3.3 在线评估 (Online Evaluation)
+### 在线评估 (Online Evaluation)
 
 在线评估关注的是生产环境中的真实用户反馈:
 
@@ -486,7 +506,7 @@ def judge_pairwise(question: str, answer_a: str, answer_b: str) -> dict:
 | **隐式信号** | 复制率 | 用户复制 AI 回答的比例 (正面信号) |
 | **隐式信号** | 编辑距离 | 用户对 AI 生成内容的修改程度 |
 
-### 3.4 评估工具对比
+### 评估工具对比
 
 | 工具 | 类型 | 特点 | 适用场景 |
 |------|------|------|----------|
@@ -528,9 +548,11 @@ results = evaluate(
 
 ---
 
-## 4. 可观测性 (Observability)
+<a id="s04"></a>
 
-### 4.1 为什么 LLM 应用需要可观测性
+## 04 · 可观测性 (Observability)
+
+### 为什么 LLM 应用需要可观测性
 
 > 传统应用: 请求 → 处理 → 响应, 中间逻辑确定。
 > LLM 应用: 请求 → Prompt 组装 → 检索 → 模型调用 → 工具调用 → 后处理 → 响应,
@@ -542,7 +564,7 @@ LLM 应用的不确定性来源:
 3. **外部依赖** - API 限流、模型版本升级
 4. **质量漂移** - 模型提供商悄悄更新模型
 
-### 4.2 Tracing: 端到端链路追踪
+### Tracing: 端到端链路追踪
 
 Tracing 的核心概念是将每个请求分解为一棵 **Span 树**:
 
@@ -568,7 +590,7 @@ Trace: "用户问答请求 abc-123"
     └── output: {final_answer: "...", citations: [...]}
 ```
 
-### 4.3 MLflow LLM Tracing
+### MLflow LLM Tracing
 
 MLflow 在 2024+ 版本中内置了 LLM Tracing 功能, 与 MLflow 生态无缝集成:
 
@@ -624,9 +646,9 @@ def rag_answer(user_query: str) -> str:
 answer = rag_answer("什么是 KV Cache?")
 ```
 
-### 4.4 Langfuse: 开源自托管追踪平台
+### Langfuse: 开源自托管追踪平台
 
-> Langfuse 在 Agent Day07 中从应用角度介绍过,
+> Langfuse 在 Agent 22.07 中从应用角度介绍过,
 > 这里从 Infra/运维 角度, 关注部署和集成。
 
 ```bash
@@ -683,7 +705,7 @@ def rag_pipeline(query: str) -> str:
     return answer
 ```
 
-### 4.5 四大生产监控信号
+### 四大生产监控信号
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -760,9 +782,11 @@ llm_errors_total{model="gpt-4o", type="timeout"} 5
 
 ---
 
-## 5. 成本控制
+<a id="s05"></a>
 
-### 5.1 Token 计费模型
+## 05 · 成本控制
+
+### Token 计费模型
 
 > LLM API 按 Token 计费: **输入 Token + 输出 Token**, 两者价格不同。
 > 输出 Token 通常比输入 Token 贵 2-5 倍。
@@ -777,7 +801,7 @@ Cost = (2000/1M) × $2.50 + (500/1M) × $10.00
      = $0.005 + $0.005 = $0.01 per request
 ```
 
-### 5.2 成本优化策略全景
+### 成本优化策略全景
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -797,7 +821,7 @@ Cost = (2000/1M) × $2.50 + (500/1M) × $10.00
 └────────────────────────────────────────────────────────┘
 ```
 
-### 5.3 策略一: Prompt 缓存
+### 策略一: Prompt 缓存
 
 ```python
 """Prompt 缓存策略"""
@@ -862,7 +886,7 @@ class SemanticCache:
 # 使用: "什么是机器学习?" 和 "机器学习是什么?" 会命中同一缓存
 ```
 
-### 5.4 策略二: 模型路由 (Model Routing)
+### 策略二: 模型路由 (Model Routing)
 
 ```python
 """智能模型路由 - 简单任务用小模型, 复杂任务用大模型"""
@@ -924,7 +948,7 @@ router.route("分析项目甲和项目乙的竞争战略差异")      # → gpt-
 router.route("设计一个分布式缓存系统的代码架构")   # → claude-sonnet-4 (复杂度=7)
 ```
 
-### 5.5 策略三: Batch API
+### 策略三: Batch API
 
 ```python
 """OpenAI Batch API - 非实时场景节省 50%"""
@@ -968,7 +992,7 @@ status = client.batches.retrieve(batch.id)
 print(f"状态: {status.status}")  # validating → in_progress → completed
 ```
 
-### 5.6 成本计算器
+### 成本计算器
 
 ```python
 """LLM 成本计算器"""
@@ -1037,9 +1061,11 @@ for m in models:
 
 ---
 
-## 6. 安全与合规
+<a id="s06"></a>
 
-### 6.1 AI Gateway: 统一入口管理
+## 06 · 安全与合规
+
+### AI Gateway: 统一入口管理
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -1110,7 +1136,7 @@ curl http://localhost:4000/v1/chat/completions \
   -d '{"model": "claude-sonnet", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-### 6.2 内容审核
+### 内容审核
 
 ```python
 """内容安全审核"""
@@ -1180,7 +1206,7 @@ print(detector.redact(text))
 # 输出: 请联系张三, 电话 [PHONE_CN_REDACTED], 邮箱 [EMAIL_REDACTED]
 ```
 
-### 6.3 Prompt Injection 防护
+### Prompt Injection 防护
 
 ```python
 """Prompt Injection 防护"""
@@ -1237,12 +1263,14 @@ class PromptGuard:
 
 ---
 
-## 7. 边缘与本地部署
+<a id="s07"></a>
+
+## 07 · 边缘与本地部署
 
 > 不是所有 LLM 应用都需要调用云端 API。
 > 隐私、延迟、成本、离线访问 — 都是本地/边缘部署的理由。
 
-### 7.1 Ollama: 一键本地运行 LLM
+### Ollama: 一键本地运行 LLM
 
 > Ollama 是最简单的本地 LLM 运行方案, 一条命令即可下载并运行模型。
 
@@ -1368,7 +1396,7 @@ emb_response = client.embeddings.create(
 print(f"Embedding 维度: {len(emb_response.data[0].embedding)}")
 ```
 
-### 7.2 llama.cpp: C++ 高性能推理引擎
+### llama.cpp: C++ 高性能推理引擎
 
 > llama.cpp 是 Ollama 的底层引擎, 直接使用可以获得更细粒度的控制。
 
@@ -1438,7 +1466,7 @@ curl http://localhost:8080/v1/chat/completions \
 | **Q3_K_M** | ~3 GB | ~5 GB | 中等 | 内存受限设备 |
 | **Q2_K** | ~2.5 GB | ~4 GB | 较大 | 极端内存限制 |
 
-### 7.3 LM Studio: 桌面 GUI 应用
+### LM Studio: 桌面 GUI 应用
 
 > 对于非技术用户或想快速体验的开发者, LM Studio 是最友好的选择。
 
@@ -1488,7 +1516,7 @@ response = client.chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
-### 7.4 vLLM + Docker: 生产级自部署推理
+### vLLM + Docker: 生产级自部署推理
 
 ```bash
 # ===== vLLM Docker 部署 =====
@@ -1553,7 +1581,7 @@ curl http://localhost:8000/v1/chat/completions \
   }'
 ```
 
-### 7.5 本地部署方案选择决策树
+### 本地部署方案选择决策树
 
 ```
 你的目标是什么?
@@ -1599,9 +1627,11 @@ curl http://localhost:8000/v1/chat/completions \
 
 ---
 
-## 8. CI/CD for LLM Applications
+<a id="s08"></a>
 
-### 8.1 LLM 应用 CI/CD 与传统差异
+## 08 · CI/CD for LLM Applications
+
+### LLM 应用 CI/CD 与传统差异
 
 ```
 传统应用 CI/CD:
@@ -1613,7 +1643,7 @@ LLM 应用 CI/CD (增加评估环节):
                               核心差异: 评估驱动
 ```
 
-### 8.2 评估驱动部署 (Eval-Driven Deployment)
+### 评估驱动部署 (Eval-Driven Deployment)
 
 ```python
 """评估驱动的 CI/CD Pipeline"""
@@ -1732,7 +1762,7 @@ if __name__ == "__main__":
     check_quality_gate("eval_results.json")
 ```
 
-### 8.3 金丝雀发布 (Canary Deployment)
+### 金丝雀发布 (Canary Deployment)
 
 ```python
 """LLM 金丝雀发布"""
@@ -1789,7 +1819,7 @@ class CanaryDeployer:
         return "baseline"     # 旧版本
 ```
 
-### 8.4 LLMOps 工具链全景
+### LLMOps 工具链全景
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -1817,7 +1847,9 @@ class CanaryDeployer:
 
 ---
 
-## 知识图谱
+<a id="s09"></a>
+
+## 09 · 知识图谱
 
 ```
 LLMOps 生产运维与边缘部署
@@ -1875,16 +1907,11 @@ LLMOps 生产运维与边缘部署
 
 ---
 
-> **Day07 总结**: 这是 AI Infra 系列的终章。我们从 LLMOps 的宏观视角出发,
+> **22.07 总结**: 这是 AI Infra 系列的终章。我们从 LLMOps 的宏观视角出发,
 > 覆盖了 Prompt 管理、评估体系、可观测性、成本控制、安全合规、边缘部署和 CI/CD
 > 七大核心主题。LLMOps 不是一个工具, 而是一套**方法论 + 工具链 + 实践经验**的组合。
 > 掌握这些内容, 你就具备了将 LLM 应用从原型推向生产的全套知识。
->
-> **七天回顾**:
-> Day01 GPU 与算力基础 → Day02 模型推理优化 → Day03 分布式训练 →
-> Day04 模型压缩与量化 → Day05 推理引擎 (vLLM/TGI) →
-> Day06 MLflow 与实验管理 → **Day07 LLMOps 与边缘部署**
 
 ---
 
-*AI Infra 七天学习笔记 - Day07 完*
+[← 上一篇 · GPU 集群资源与工作负载编排](Day06-GPU基础设施与集群编排.md) · [本单元目录](../../CATALOG.md#unit-22) · [下一篇 · 多模型推理平台设计 →](../../DevOps/系统设计/大模型推理平台.md)

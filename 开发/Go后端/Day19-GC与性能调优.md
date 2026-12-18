@@ -1,11 +1,30 @@
-## GC 与性能调优 —— 从三色标记到 pprof 火焰图
+# Go GC 调优与 pprof 分析
 
->
-> **关联主题**：GC 管理的是堆内存——回顾 [[内存管理]] 中栈与堆的区别。容器化部署时 GC 需要感知 [[Cgroup]] 的内存限制，`GOMEMLIMIT` 是 Go 1.19 给出的答案。减少 GC 压力的核心是减少堆分配，这涉及逃逸分析和 `sync.Pool`。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 05 课
+
+> **学习目标**　怎样用性能剖析区分分配频繁和对象长期存活？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · Go GC 算法全景](#s01)
+- [02 · 三色标记工作原理](#s02)
+- [03 · STW 在哪个阶段？](#s03)
+- [04 · 逃逸分析（Escape Analysis）](#s04)
+- [05 · 减少 GC 压力的实战手段](#s05)
+- [06 · pprof 性能分析](#s06)
+- [07 · GOGC 与 GOMEMLIMIT 调优](#s07)
+- [08 · 实战场景：pprof 火焰图定位 mallocgc](#s08)
+
+</details>
+
+> **延伸阅读**　GC 管理的是堆内存——回顾 [内存管理](../../DevOps/操作系统/内存管理.md) 中栈与堆的区别。容器化部署时 GC 需要感知 [Cgroup](../../DevOps/操作系统/Cgroup.md) 的内存限制，`GOMEMLIMIT` 是 Go 1.19 给出的答案。减少 GC 压力的核心是减少堆分配，这涉及逃逸分析和 `sync.Pool`。
 
 ---
 
-### 一、Go GC 算法全景
+<a id="s01"></a>
+
+## 01 · Go GC 算法全景
 
 Go 使用 **并发三色标记清除（Concurrent Tri-color Mark-Sweep）+ 混合写屏障（Hybrid Write Barrier）**。
 
@@ -19,7 +38,9 @@ Go 使用 **并发三色标记清除（Concurrent Tri-color Mark-Sweep）+ 混�
 
 ---
 
-### 二、三色标记工作原理
+<a id="s02"></a>
+
+## 02 · 三色标记工作原理
 
 ```mermaid
 graph LR
@@ -58,7 +79,9 @@ graph LR
 
 ---
 
-### 三、STW 在哪个阶段？
+<a id="s03"></a>
+
+## 03 · STW 在哪个阶段？
 
 | 阶段 | 是否 STW | 耗时 | 做什么 |
 |------|---------|------|--------|
@@ -67,10 +90,11 @@ graph LR
 | **Mark Termination** | 是 | ~10-30μs | 关闭写屏障、清理状态 |
 | **Concurrent Sweep** | 否 | 后台异步 | 回收白色对象内存 |
 
-
 ---
 
-### 四、逃逸分析（Escape Analysis）
+<a id="s04"></a>
+
+## 04 · 逃逸分析（Escape Analysis）
 
 编译器决定变量分配在**栈**还是**堆**。栈分配零成本回收（函数返回自动释放），堆分配需要 GC 介入。
 
@@ -119,9 +143,11 @@ func sum(a, b int) int {
 
 ---
 
-### 五、减少 GC 压力的实战手段
+<a id="s05"></a>
 
-#### 1. `sync.Pool`：临时对象复用池
+## 05 · 减少 GC 压力的实战手段
+
+### `sync.Pool`：临时对象复用池
 
 ```go
 var bufPool = sync.Pool{
@@ -142,7 +168,7 @@ func handleRequest(data []byte) {
 
 > **注意**：`sync.Pool` 中的对象在**每次 GC 时会被全部清除**。它适合临时对象复用，不适合缓存。
 
-#### 2. 预分配 Slice 和 Map
+### 预分配 Slice 和 Map
 
 ```go
 // 差：频繁扩容 → 多次 mallocgc
@@ -164,7 +190,7 @@ func good() []int {
 }
 ```
 
-#### 3. 减少小对象分配
+### 减少小对象分配
 
 ```go
 // 差：每次循环创建临时结构体
@@ -182,7 +208,9 @@ for i, item := range items {
 
 ---
 
-### 六、pprof 性能分析
+<a id="s06"></a>
+
+## 06 · pprof 性能分析
 
 ```go
 import (
@@ -215,9 +243,11 @@ go tool pprof http://localhost:6060/debug/pprof/goroutine
 
 ---
 
-### 七、GOGC 与 GOMEMLIMIT 调优
+<a id="s07"></a>
 
-#### GOGC（默认 100）
+## 07 · GOGC 与 GOMEMLIMIT 调优
+
+### GOGC（默认 100）
 
 **含义**：当堆增长到上次 GC 后存活量的 `(1 + GOGC/100)` 倍时触发 GC。
 
@@ -228,7 +258,7 @@ go tool pprof http://localhost:6060/debug/pprof/goroutine
 | 50 | 堆增长 1.5 倍触发 | 内存紧张、愿意用 CPU 换内存 |
 | off | 关闭 GC | 极端优化（必须配合 GOMEMLIMIT） |
 
-#### GOMEMLIMIT（Go 1.19+，容器环境神器）
+### GOMEMLIMIT（Go 1.19+，容器环境神器）
 
 ```bash
 # 设定软内存上限 —— 配合容器 Cgroup 内存限制
@@ -237,7 +267,7 @@ GOMEMLIMIT=512MiB ./my-service
 
 **为什么 K8s 容器需要 GOMEMLIMIT？**
 
-没有 GOMEMLIMIT 时：Go 只看 GOGC 触发 GC → 如果存活对象很少，堆可能增长到远超容器内存限制 → 被 [[Cgroup OOM]] Killer 杀死。
+没有 GOMEMLIMIT 时：Go 只看 GOGC 触发 GC → 如果存活对象很少，堆可能增长到远超容器内存限制 → 被 [Cgroup OOM](../../基础概念/Cgroup%20OOM.md) Killer 杀死。
 
 有了 GOMEMLIMIT：Go 在接近限制时会**提前触发 GC**，把堆控制在安全水位内。
 
@@ -255,7 +285,7 @@ containers:
         value: "100"
 ```
 
-#### GC Trace 调试
+### GC Trace 调试
 
 ```bash
 GODEBUG=gctrace=1 ./my-service
@@ -266,7 +296,9 @@ GODEBUG=gctrace=1 ./my-service
 
 ---
 
-### 八、实战场景：pprof 火焰图定位 mallocgc
+<a id="s08"></a>
+
+## 08 · 实战场景：pprof 火焰图定位 mallocgc
 
 **场景**：Go 服务在 K8s 中运行，监控发现 CPU 使用率异常高。
 
@@ -292,3 +324,7 @@ go tool pprof http://svc:6060/debug/pprof/heap
 2. 预分配 slice（`make([]byte, 0, estimatedSize)`）
 3. 考虑用 `json.NewEncoder` 直接写入 `http.ResponseWriter`，避免中间 buffer
 4. 设置 `GOMEMLIMIT` 匹配容器内存限制
+
+---
+
+[← 上一篇 · GMP 调度器、Netpoll 与系统监控线程](Day18-GMP调度深度.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · map 与 slice 的性能陷阱 →](Day20-map与slice深度.md)

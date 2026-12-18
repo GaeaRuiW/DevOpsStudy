@@ -1,12 +1,34 @@
-## SLO / SLI / Error Budget 与 PromQL 深度实战 —— 用数据定义"好"与"坏"
+# SLI、SLO 与 PromQL 查询
 
-> **DevOps 核心知识点**：四大黄金信号是什么？SLI / SLO / SLA 三者什么关系？Error Budget 怎么算、怎么用？`rate()` 和 `irate()` 有什么区别？`histogram_quantile()` 怎么算 P99？什么是高基数问题、怎么治理？告警应该基于症状还是原因？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [11 可观测性与可靠性](../../CATALOG.md#unit-11) · 第 01 课
+
+> **学习目标**　怎样从成功率指标计算错误预算的消耗速度？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 四大黄金信号 Golden Signals](#s01)
+- [02 · SLI —— Service Level Indicator](#s02)
+- [03 · SLO —— Service Level Objective](#s03)
+- [04 · SLA —— Service Level Agreement](#s04)
+- [05 · Error Budget —— 错误预算](#s05)
+- [06 · PromQL 深度实战](#s06)
+- [07 · Recording Rules —— 预计算加速](#s07)
+- [08 · 高基数问题 High Cardinality](#s08)
+- [09 · 告警哲学](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **思考题**　四大黄金信号是什么？SLI / SLO / SLA 三者什么关系？Error Budget 怎么算、怎么用？`rate()` 和 `irate()` 有什么区别？`histogram_quantile()` 怎么算 P99？什么是高基数问题、怎么治理？告警应该基于症状还是原因？
 >
-> **深度延伸**：Prometheus 架构全景与 ServiceMonitor 详见 [[安全与可观测性]]；分布式追踪与日志体系详见 [[分布式追踪与日志架构]]；GPU 推理场景的自定义 HPA 指标详见 [[大模型推理平台]]。
+> **深度延伸**：Prometheus 架构全景与 ServiceMonitor 详见 [安全与可观测性](../kubernetes/安全与可观测性.md)；分布式追踪与日志体系详见 [分布式追踪与日志架构](../../开发/分布式系统/分布式追踪与日志架构.md)；GPU 推理场景的自定义 HPA 指标详见 [大模型推理平台](../系统设计/大模型推理平台.md)。
 
 ---
 
-### 一、四大黄金信号 Golden Signals
+<a id="s01"></a>
+
+## 01 · 四大黄金信号 Golden Signals
 
 > **一句话**：四大黄金信号是所有监控的起点——不知道监控什么，就从这四个开始。
 
@@ -19,7 +41,7 @@ Google SRE 提出的四大黄金信号，适用于**任何在线服务**：
 | **Errors（错误率）** | 失败请求的比例 | 5xx 比例、gRPC non-OK 比例 |
 | **Saturation（饱和度）** | 资源离打满还有多远 | CPU 使用率、内存使用率、队列深度 |
 
-#### 与 RED / USE 方法的关系
+### 与 RED / USE 方法的关系
 
 | 方法论 | 关注对象 | 指标 | 适用场景 |
 |--------|---------|------|---------|
@@ -31,11 +53,13 @@ Google SRE 提出的四大黄金信号，适用于**任何在线服务**：
 
 ---
 
-### 二、SLI —— Service Level Indicator
+<a id="s02"></a>
+
+## 02 · SLI —— Service Level Indicator
 
 > **一句话**：SLI = 衡量服务质量的指标，选择原则是"用户能感知到的才是好 SLI"。
 
-#### 1. SLI 选择原则与常见类型
+### SLI 选择原则与常见类型
 
 **好的 SLI** = 用户能直接感知到的指标。CPU 使用率不是好 SLI（用户不关心你的 CPU），但请求成功率和延迟是。
 
@@ -46,7 +70,7 @@ Google SRE 提出的四大黄金信号，适用于**任何在线服务**：
 | **吞吐量** | `实际吞吐量 / 期望吞吐量` | 数据管道、批处理 |
 | **正确性** | `正确响应数 / 总响应数` | 数据计算、ML 推理 |
 
-#### 2. 不同服务类型的 SLI 选择
+### 不同服务类型的 SLI 选择
 
 | 服务类型 | 首选 SLI | 次选 SLI | 不适合的 SLI |
 |---------|---------|---------|-------------|
@@ -55,22 +79,24 @@ Google SRE 提出的四大黄金信号，适用于**任何在线服务**：
 | **存储系统** | 持久性 + 可用性 | 读写延迟 | 磁盘 IO |
 | **AI 推理服务** | P99 延迟 + 可用性 | 排队深度 | GPU 利用率 |
 
-> **WHY GPU 利用率不是好 SLI？** 参见 [[大模型推理平台]]——GPU 利用率高可能是好事（充分利用资源），也可能是坏事（过载）。用户关心的是"我的请求多久返回"，不是"你的 GPU 忙不忙"。
+> **WHY GPU 利用率不是好 SLI？** 参见 [大模型推理平台](../系统设计/大模型推理平台.md)——GPU 利用率高可能是好事（充分利用资源），也可能是坏事（过载）。用户关心的是"我的请求多久返回"，不是"你的 GPU 忙不忙"。
 
 ---
 
-### 三、SLO —— Service Level Objective
+<a id="s03"></a>
+
+## 03 · SLO —— Service Level Objective
 
 > **一句话**：SLO = SLI 的目标值。不是越高越好——100% SLO 意味着你永远不能发布新功能。
 
-#### 1. SLO = SLI + 目标
+### SLO = SLI + 目标
 
 ```
 SLO = "可用性 SLI ≥ 99.9%"（30 天滚动窗口）
 SLO = "P99 延迟 ≤ 200ms 的请求占比 ≥ 99.5%"
 ```
 
-#### 2. 几个 9 的实际意义
+### 几个 9 的实际意义
 
 | SLO | 年允许停机时间 | 月允许停机时间 | 适用场景 |
 |-----|-------------|-------------|---------|
@@ -81,7 +107,7 @@ SLO = "P99 延迟 ≤ 200ms 的请求占比 ≥ 99.5%"
 
 > **WHY 不追求 100%？** 100% SLO 意味着零容错——任何变更都可能导致不可用，所以**永远不能发布新功能、不能做数据库迁移、不能升级基础设施**。SLO 的本质是在**可靠性和迭代速度之间找平衡**。
 
-#### 3. 分层 SLO
+### 分层 SLO
 
 ```
 核心链路（支付、登录）  → 99.99% 可用性
@@ -89,7 +115,7 @@ SLO = "P99 延迟 ≤ 200ms 的请求占比 ≥ 99.5%"
 后台管理（运营后台）    → 99% 可用性
 ```
 
-#### 4. Prometheus Rule 实现 SLO 监控
+### Prometheus Rule 实现 SLO 监控
 
 ```yaml
 # prometheus-rules.yaml
@@ -115,7 +141,9 @@ groups:
 
 ---
 
-### 四、SLA —— Service Level Agreement
+<a id="s04"></a>
+
+## 04 · SLA —— Service Level Agreement
 
 > **一句话**：SLA = SLO + 违约后果（退款/赔偿），是写在合同里的法律承诺。
 
@@ -141,11 +169,13 @@ graph LR
 
 ---
 
-### 五、Error Budget —— 错误预算
+<a id="s05"></a>
+
+## 05 · Error Budget —— 错误预算
 
 > **一句话**：Error Budget = 允许你犯错的额度，花完了就冻结发布、专注稳定性。
 
-#### 1. 计算公式
+### 计算公式
 
 ```
 Error Budget = 1 - SLO
@@ -156,7 +186,7 @@ Error Budget = 1 - SLO
   → 你有 43.2 分钟的"犯错额度"
 ```
 
-#### 2. Burn Rate（消耗速率）
+### Burn Rate（消耗速率）
 
 Burn Rate = Error Budget 的消耗倍速。Burn Rate = 1 表示恰好 30 天用完预算；= 10 表示 3 天就会用完。
 
@@ -170,7 +200,7 @@ Burn Rate = Error Budget 的消耗倍速。Burn Rate = 1 表示恰好 30 天用�
 
 > **WHY 需要多窗口？** 单窗口告警要么太敏感（5 分钟抖动就报警）要么太迟钝（6 小时后才发现）。多窗口组合：短窗口确认"现在确实在出问题"，长窗口确认"不是瞬时抖动"——**两个窗口同时满足才告警**，大幅减少误报。
 
-#### 3. 完整 Prometheus Alerting Rules（多窗口 Burn Rate）
+### 完整 Prometheus Alerting Rules（多窗口 Burn Rate）
 
 ```yaml
 # prometheus-alerting-rules.yaml
@@ -211,7 +241,7 @@ groups:
           summary: "Error Budget 持续消耗！Burn Rate 6x，预算约 5 天耗尽"
 ```
 
-#### 4. Error Budget Policy 示例
+### Error Budget Policy 示例
 
 ```markdown
 ## Error Budget Policy
@@ -224,9 +254,9 @@ groups:
 | < 5% | 🔴 耗尽 | 全面冻结发布，100% 精力投入稳定性 |
 ```
 
-> **WHY Error Budget 是 SRE 的核心？** 它把"可靠性 vs 迭代速度"的争论从主观判断变成了**数据驱动**。产品经理说"我要发新功能"，SRE 说"预算快花完了"——看数据说话，不吵架。这与 [[渐进式交付]] 中金丝雀发布的理念一致：用数据（而非直觉）决定是否推进。
+> **WHY Error Budget 是 SRE 的核心？** 它把"可靠性 vs 迭代速度"的争论从主观判断变成了**数据驱动**。产品经理说"我要发新功能"，SRE 说"预算快花完了"——看数据说话，不吵架。这与 [渐进式交付](../CICD/渐进式交付.md) 中金丝雀发布的理念一致：用数据（而非直觉）决定是否推进。
 
-#### 5. Error Budget 消耗状态机
+### Error Budget 消耗状态机
 
 ```mermaid
 stateDiagram-v2
@@ -246,11 +276,13 @@ stateDiagram-v2
 
 ---
 
-### 六、PromQL 深度实战
+<a id="s06"></a>
+
+## 06 · PromQL 深度实战
 
 > **一句话**：PromQL 是 Prometheus 的灵魂——不会 PromQL 等于不会监控。
 
-#### 1. rate() vs irate() vs increase()
+### rate() vs irate() vs increase()
 
 | 函数 | 算法 | 适用场景 | 注意 |
 |------|------|---------|------|
@@ -260,7 +292,7 @@ stateDiagram-v2
 
 > **WHY `rate()` 用得最多？** `irate()` 只看最后两个点，一个偶发抖动就会导致曲线剧烈波动；`rate()` 用所有点做线性回归，曲线平滑且能正确处理 Counter 重置。**Dashboard 用 `rate()`，瞬时毛刺告警用 `irate()`**。
 
-#### 2. histogram_quantile() 计算 P99
+### histogram_quantile() 计算 P99
 
 ```promql
 # 计算 P99 延迟（所有 HTTP 请求）
@@ -273,7 +305,7 @@ histogram_quantile(0.99,
 
 > **WHY Histogram 比 Summary 好？** Summary 的分位数在客户端计算——不可跨实例聚合（10 个 Pod 的 P99 不能简单平均）。Histogram 存储 bucket 计数，分位数在 Prometheus 服务端计算，**可以跨实例、跨标签聚合**。代价是精度取决于 bucket 边界设置。
 
-#### 3. 向量匹配
+### 向量匹配
 
 ```promql
 # on()：指定匹配标签（只按 instance 匹配）
@@ -287,7 +319,7 @@ http_errors * on(instance) group_left(region)
   instance_metadata
 ```
 
-#### 4. 十大生产高频 PromQL
+### 十大生产高频 PromQL
 
 ```promql
 # 1. 服务可用性（5xx 错误率）
@@ -328,17 +360,19 @@ max_over_time(rate(http_requests_total[1m])[5m:1m])
 
 ---
 
-### 七、Recording Rules —— 预计算加速
+<a id="s07"></a>
+
+## 07 · Recording Rules —— 预计算加速
 
 > **一句话**：Recording Rules = 把复杂查询预计算成新指标，Grafana 查询从几十秒变成毫秒级。
 
-#### 1. 为什么需要
+### 为什么需要
 
 - Grafana Dashboard 每次刷新都重新算 `rate()` + `histogram_quantile()` → 查询慢
 - 多个 Dashboard 重复计算相同表达式 → 浪费 Prometheus CPU
 - Recording Rules 把结果预存为新的时间序列
 
-#### 2. 命名规范
+### 命名规范
 
 ```
 level:metric:operations
@@ -350,7 +384,7 @@ level:metric:operations
 | `metric` | 原始指标名 | `http_requests` |
 | `operations` | 操作 | `rate5m` / `ratio` / `quantile99` |
 
-#### 3. 完整 RecordingRule 示例
+### 完整 RecordingRule 示例
 
 ```yaml
 # recording-rules.yaml
@@ -383,11 +417,13 @@ groups:
 
 ---
 
-### 八、高基数问题 High Cardinality
+<a id="s08"></a>
+
+## 08 · 高基数问题 High Cardinality
 
 > **一句话**：高基数 = label 值爆炸（如 user_id），Prometheus 内存会被撑爆。
 
-#### 1. 什么是高基数
+### 什么是高基数
 
 每个唯一的 label 组合 = 一条时间序列。如果某个 label 的值有百万种（如 `user_id`、`url`、`trace_id`），时间序列数量爆炸：
 
@@ -398,11 +434,11 @@ http_requests_total{method="GET", path="/api/v1/users/12347"}
 ... × 100 万用户 = 100 万条时间序列 😱
 ```
 
-#### 2. Prometheus 内存与高基数的关系
+### Prometheus 内存与高基数的关系
 
 每条时间序列约 **3~4KB 内存**。10 万条 ≈ 400MB（正常），100 万条 ≈ 4GB（需关注），1000 万条 ≈ 40GB（🔴 可能 OOM）。
 
-#### 3. 排查工具
+### 排查工具
 
 ```bash
 # Prometheus TSDB Status API（查看 top 10 高基数指标）
@@ -412,7 +448,7 @@ curl http://prometheus:9090/api/v1/status/tsdb | jq '.data.seriesCountByMetricNa
 curl 'http://prometheus:9090/api/v1/label/path/values' | jq '.data | length'
 ```
 
-#### 4. 治理手段：metric_relabel_configs
+### 治理手段：metric_relabel_configs
 
 ```yaml
 # prometheus.yaml — 采集时丢弃高基数 label
@@ -444,11 +480,13 @@ scrape_configs:
 
 ---
 
-### 九、告警哲学
+<a id="s09"></a>
+
+## 09 · 告警哲学
 
 > **一句话**：好的告警 = 可操作的告警。如果收到告警后不知道该做什么，这条告警就不该存在。
 
-#### 1. 告警信号流转
+### 告警信号流转
 
 ```mermaid
 graph LR
@@ -464,7 +502,7 @@ graph LR
     style TICKET fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. 基于症状 vs 基于原因
+### 基于症状 vs 基于原因
 
 | 类型 | 示例 | 优点 | 缺点 |
 |------|------|------|------|
@@ -473,7 +511,7 @@ graph LR
 
 > **最佳实践**：**告警基于症状，排查基于原因**。P99 飙高了 → 触发告警 → Dashboard 下钻看是 MySQL 慢查询还是网络抖动。症状告警减少噪音（CPU 高不一定要告警），原因告警用于根因分析。
 
-#### 3. 告警分级
+### 告警分级
 
 | 级别 | 影响范围 | 响应时间 | 示例 | 通知方式 |
 |------|---------|---------|------|---------|
@@ -482,7 +520,7 @@ graph LR
 | **P2** | 非核心功能受损 | 1 小时内 | 搜索推荐异常 | 飞书/Slack 普通频道 |
 | **P3** | 潜在风险 | 下个工作日 | 磁盘使用率 > 80% | 邮件 / 工单 |
 
-#### 4. 好告警的标准
+### 好告警的标准
 
 ```yaml
 # 好告警 = 可操作 + 有 Runbook 链接
@@ -504,16 +542,22 @@ graph LR
 
 ---
 
-### 十一、知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 本文主题 | 关联笔记 | 连接点 |
 |---------|---------|--------|
-| Prometheus 架构 + ServiceMonitor | [[安全与可观测性]] | 本文 PromQL 是其监控体系的查询语言 |
-| SLO 驱动的发布决策 | [[渐进式交付]] | 金丝雀发布用 SLI 指标判定是否推进 |
-| Error Budget 冻结发布 | [[发布策略与资源管理]] | 预算耗尽时冻结滚动更新 |
-| 自定义 HPA 指标 | [[大模型推理平台]] | KEDA 用 PromQL 查询排队深度触发扩缩容 |
-| Recording Rules 性能 | [[Kube-APIServer 与 etcd]] | 高基数查询可能压垮 Prometheus，类似 etcd 压力 |
-| 告警 Runbook | [[GitOps与ArgoCD深度]] | Runbook 存 Git，版本化管理 |
-| 基础设施 USE 方法 | [[安全与可观测性]] | Node Exporter + DCGM Exporter 提供 USE 指标 |
-| Helm 部署监控规则 | [[扩展模式与配置管理]] | PrometheusRule CRD 通过 Helm Chart 部署 |
-| 有状态服务 SLO | [[有状态与大模型部署回滚]] | StatefulSet 服务的 SLO 设计更复杂 |
+| Prometheus 架构 + ServiceMonitor | [安全与可观测性](../kubernetes/安全与可观测性.md) | 本文 PromQL 是其监控体系的查询语言 |
+| SLO 驱动的发布决策 | [渐进式交付](../CICD/渐进式交付.md) | 金丝雀发布用 SLI 指标判定是否推进 |
+| Error Budget 冻结发布 | [发布策略与资源管理](../kubernetes/发布策略与资源管理.md) | 预算耗尽时冻结滚动更新 |
+| 自定义 HPA 指标 | [大模型推理平台](../系统设计/大模型推理平台.md) | KEDA 用 PromQL 查询排队深度触发扩缩容 |
+| Recording Rules 性能 | [Kube-APIServer 与 etcd](../kubernetes/Kube-APIServer%20与%20etcd.md) | 高基数查询可能压垮 Prometheus，类似 etcd 压力 |
+| 告警 Runbook | [GitOps与ArgoCD深度](../CICD/GitOps与ArgoCD深度.md) | Runbook 存 Git，版本化管理 |
+| 基础设施 USE 方法 | [安全与可观测性](../kubernetes/安全与可观测性.md) | Node Exporter + DCGM Exporter 提供 USE 指标 |
+| Helm 部署监控规则 | [扩展模式与配置管理](../kubernetes/扩展模式与配置管理.md) | PrometheusRule CRD 通过 Helm Chart 部署 |
+| 有状态服务 SLO | [有状态与大模型部署回滚](../CICD/有状态与大模型部署回滚.md) | StatefulSet 服务的 SLO 设计更复杂 |
+
+---
+
+[← 上一篇 · 身份治理、合规审计与零信任](../CICD/安全治理与合规.md) · [本单元目录](../../CATALOG.md#unit-11) · [下一篇 · OpenTelemetry 与分布式追踪 →](OpenTelemetry生产实战.md)

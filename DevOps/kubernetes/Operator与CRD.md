@@ -1,12 +1,33 @@
-## Operator 与 CRD 开发模型 —— 用代码接管集群运维
+# CRD 与 Operator 控制循环
 
-> **DevOps 核心知识点**： CRD 和 CR 的关系是什么？Operator 的 Reconcile 循环到底在做什么？Informer 机制是怎么避免轮询 APIServer 的？怎么从零开发一个 Operator？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [09 Kubernetes 存储与集群运维](../../CATALOG.md#unit-09) · 第 07 课
+
+> **学习目标**　怎样将自定义资源声明变成可重复执行的运维动作？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 为什么需要 Operator？](#s01)
+- [02 · CRD 与 CR 的关系](#s02)
+- [03 · Informer 机制 —— Operator 的耳朵](#s03)
+- [04 · Reconcile 循环深度剖析](#s04)
+- [05 · Finalizer —— 优雅清理的钩子](#s05)
+- [06 · 开发框架对比](#s06)
+- [07 · 生产案例：AI 模型服务 Operator](#s07)
+- [08 · Operator 与 K8s 生态映射](#s08)
+- [09 · Operator 成熟度模型](#s09)
+
+</details>
+
+> **思考题**　CRD 和 CR 的关系是什么？Operator 的 Reconcile 循环到底在做什么？Informer 机制是怎么避免轮询 APIServer 的？怎么从零开发一个 Operator？
 >
-> **前置知识**：本文是 [[扩展模式与配置管理]] CRD/Operator 章节的深度延伸，聚焦开发模型与内部机制。
+> **前置知识**：本文是 [扩展模式与配置管理](扩展模式与配置管理.md) CRD/Operator 章节的深度延伸，聚焦开发模型与内部机制。
 
 ---
 
-### 一、为什么需要 Operator？
+<a id="s01"></a>
+
+## 01 · 为什么需要 Operator？
 
 K8s 内置控制器（Deployment、StatefulSet、DaemonSet）擅长管理**无状态应用**——保证副本数、滚动更新、健康检查。但面对**有状态应用**时，它们完全无能为力：
 
@@ -45,14 +66,16 @@ graph LR
 
 ---
 
-### 二、CRD 与 CR 的关系
+<a id="s02"></a>
+
+## 02 · CRD 与 CR 的关系
 
 | 概念 | 本质 | 面向对象类比 | 数据库类比 |
 |------|------|------------|-----------|
 | **CRD** (Custom Resource Definition) | 向 APIServer 注册一种新资源类型的**模板** | **类定义** (`class AIModel`) | **表结构** (`CREATE TABLE`) |
 | **CR** (Custom Resource) | CRD 的一个**具体实例** | **对象** (`new AIModel(...)`) | **一行数据** (`INSERT INTO`) |
 
-#### CRD 示例：定义 AIModel 资源
+### CRD 示例：定义 AIModel 资源
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -116,7 +139,7 @@ spec:
     shortNames: ["aim"]
 ```
 
-#### CR 示例：创建一个 AIModel 实例
+### CR 示例：创建一个 AIModel 实例
 
 ```yaml
 apiVersion: ml.example.com/v1alpha1
@@ -131,7 +154,7 @@ spec:
   framework: vLLM
 ```
 
-#### CRD → CR 全流程
+### CRD → CR 全流程
 
 ```mermaid
 graph LR
@@ -152,21 +175,23 @@ graph LR
 
 ---
 
-### 三、Informer 机制 —— Operator 的耳朵
+<a id="s03"></a>
+
+## 03 · Informer 机制 —— Operator 的耳朵
 
 这是 Operator 开发模型中**最核心的底层机制**，也是常见要点。
 
-#### 1. 痛点：为什么不能轮询？
+### 痛点：为什么不能轮询？
 
 如果 Controller 每秒 `GET /apis/.../aimodels` 查一次状态：
 
-- 1000 个 Controller × 每秒 1 次 = 1000 QPS 打到 [[Kube-APIServer 与 etcd|APIServer]]
-- APIServer 每次都要查 [[etcd]]
+- 1000 个 Controller × 每秒 1 次 = 1000 QPS 打到 [APIServer](Kube-APIServer%20与%20etcd.md)
+- APIServer 每次都要查 [etcd](etcd.md)
 - 集群规模一大，APIServer 和 etcd 直接被打爆
 
 **Informer 的解决方案**：List-Watch + 本地缓存，Controller 读状态从本地缓存读，**几乎不打 APIServer**。
 
-#### 2. Informer 架构全景
+### Informer 架构全景
 
 ```mermaid
 graph TB
@@ -198,7 +223,7 @@ graph TB
     style RECONCILE fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 3. 组件详解
+### 组件详解
 
 | 组件 | 职责 | 关键细节 |
 |------|------|---------|
@@ -209,12 +234,13 @@ graph TB
 | **WorkQueue** | 去重 + 限速重试队列 | 同一个 key 多次入队会**自动去重**；处理失败后按退避策略重试（1s → 2s → 4s → ... → 最大 16min） |
 | **Reconcile** | 核心业务逻辑：期望状态 vs 实际状态 → 执行动作 | 从 WorkQueue 取 key → 从 Indexer 读 CR 对象 → 对比实际状态 → 创建/更新/删除子资源 |
 
-
 ---
 
-### 四、Reconcile 循环深度剖析
+<a id="s04"></a>
 
-#### 1. 函数签名（Go / controller-runtime）
+## 04 · Reconcile 循环深度剖析
+
+### 函数签名（Go / controller-runtime）
 
 ```go
 func (r *AIModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -223,7 +249,7 @@ func (r *AIModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 ```
 
-#### 2. 核心逻辑（完整 Go 代码示例）
+### 核心逻辑（完整 Go 代码示例）
 
 ```go
 func (r *AIModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -317,7 +343,7 @@ func (r *AIModelReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 ```
 
-#### 3. Reconcile 时序图
+### Reconcile 时序图
 
 ```mermaid
 sequenceDiagram
@@ -344,20 +370,22 @@ sequenceDiagram
     R ->> WQ: 7. RequeueAfter: 30s
 ```
 
-#### 4. 关键设计原则
+### 关键设计原则
 
 | 原则 | 说明 |
 |------|------|
-| **[[幂等性]]** | 同一个 key 可能因多次事件被重复入队，Reconcile 必须幂等——多次执行结果一致。用"先读实际状态再决定动作"代替"直接执行创建" |
+| **[幂等性](../../开发/分布式系统/幂等性.md)** | 同一个 key 可能因多次事件被重复入队，Reconcile 必须幂等——多次执行结果一致。用"先读实际状态再决定动作"代替"直接执行创建" |
 | **Level-Triggered 而非 Edge-Triggered** | Reconcile 不关心"发生了什么事件"，只关心"当前期望状态 vs 当前实际状态的差异"——这就是为什么 Event Handler 只传 key 不传事件类型 |
 | **Requeue 机制** | 返回 `ctrl.Result{RequeueAfter: 30 * time.Second}` 实现定时巡检；返回 `ctrl.Result{Requeue: true}` 立即重试；返回 error 则按 WorkQueue 退避策略重试 |
 | **Owner Reference** | 通过 `SetControllerReference` 设置 CR 为子资源的 Owner，CR 删除时子资源自动级联删除（GC） |
 
 ---
 
-### 五、Finalizer —— 优雅清理的钩子
+<a id="s05"></a>
 
-#### 问题
+## 05 · Finalizer —— 优雅清理的钩子
+
+### 问题
 
 CR 被删除时，K8s 只会删除 CR 对象本身和通过 OwnerReference 关联的**集群内**子资源。但**外部资源**怎么办？
 
@@ -366,7 +394,7 @@ CR 被删除时，K8s 只会删除 CR 对象本身和通过 OwnerReference 关�
 - Prometheus 中的告警规则
 - DNS 记录
 
-#### Finalizer 机制
+### Finalizer 机制
 
 ```mermaid
 graph TB
@@ -389,13 +417,15 @@ graph TB
 | **删除触发** | 用户 `kubectl delete`，K8s 设置 `deletionTimestamp` 但因 Finalizer 存在**不会真删** |
 | **执行清理** | Controller 的 Reconcile 检测到 `deletionTimestamp` 非零 → 执行自定义清理逻辑（释放 GPU、删除 S3 文件等） |
 | **移除 Finalizer** | 清理完成后，Controller 从 `metadata.finalizers` 移除标记 |
-| **真正删除** | K8s 发现 Finalizer 列表为空，从 [[etcd]] 中真正删除 CR 对象 |
+| **真正删除** | K8s 发现 Finalizer 列表为空，从 [etcd](etcd.md) 中真正删除 CR 对象 |
 
 > **坑**：如果 Controller 挂了或有 bug 导致 Finalizer 永远不被移除，CR 会一直卡在 `Terminating` 状态。紧急处理：`kubectl edit` 手动移除 Finalizer 字段。
 
 ---
 
-### 六、开发框架对比
+<a id="s06"></a>
+
+## 06 · 开发框架对比
 
 | 框架 | 语言 | 核心特点 | 适用场景 |
 |------|------|---------|---------|
@@ -426,9 +456,11 @@ make deploy IMG=myregistry/aimodel-operator:v0.1.0
 
 ---
 
-### 七、生产案例：AI 模型服务 Operator
+<a id="s07"></a>
 
-#### 1. 设计目标
+## 07 · 生产案例：AI 模型服务 Operator
+
+### 设计目标
 
 将 AI 推理服务的全生命周期（部署、扩缩、升级、故障恢复、清理）编码为 Operator：
 
@@ -447,17 +479,17 @@ spec:
   maxReplicas: 10
 ```
 
-#### 2. Reconcile 自动创建的子资源
+### Reconcile 自动创建的子资源
 
 | 子资源 | 作用 | 关键配置 |
 |--------|------|---------|
-| **Deployment** | 运行推理服务 Pod | GPU request via [[Device Plugin]]；挂载模型文件 Volume |
+| **Deployment** | 运行推理服务 Pod | GPU request via [Device Plugin](Device%20Plugin.md)；挂载模型文件 Volume |
 | **Service** | 暴露推理 API 端点 | ClusterIP，端口 8080 |
 | **HPA** | 自动水平扩缩 | 基于 GPU 利用率 / 请求队列长度，minReplicas=2，maxReplicas=10 |
 | **PDB** (PodDisruptionBudget) | 保证最小可用副本 | minAvailable=1，避免节点维护时服务中断 |
 | **ConfigMap** | 推理框架配置 | vLLM 参数：tensor_parallel_size、max_model_len |
 
-#### 3. 自动化运维场景
+### 自动化运维场景
 
 ```mermaid
 graph TB
@@ -486,21 +518,25 @@ graph TB
 
 ---
 
-### 八、Operator 与 K8s 生态映射
+<a id="s08"></a>
+
+## 08 · Operator 与 K8s 生态映射
 
 | 生态概念 | 与 Operator 的关系 |
 |---------|------------------|
-| [[控制循环与调度\|Reconciliation]] | Operator 的 Reconcile 就是一个自定义的控制循环，与 Deployment Controller 本质相同 |
-| [[Kube-APIServer 与 etcd\|List-Watch]] | Informer 机制的底层——Reflector 通过 List-Watch 协议从 APIServer 获取资源变更 |
-| [[Helm]] | Helm 管**部署编排**（Day 1：安装/升级/回滚），Operator 管**运行时运维**（Day 2：故障恢复/扩缩/备份） |
-| [[幂等性]] | Reconcile 函数的核心要求——同一个 key 多次入队，执行结果必须一致 |
-| [[分布式锁\|Leader Election]] | 多副本 Operator 通过 Lease 资源选主，只有 Leader 执行 Reconcile，避免冲突 |
-| [[etcd]] | 所有 CR 对象最终存储在 etcd 中，Informer 的 List-Watch 数据源头 |
-| [[Device Plugin]] | GPU Operator 通过 Device Plugin 机制向 kubelet 注册 GPU 资源，供推理 Pod 申请 |
+| [Reconciliation](控制循环与调度.md) | Operator 的 Reconcile 就是一个自定义的控制循环，与 Deployment Controller 本质相同 |
+| [List-Watch](Kube-APIServer%20与%20etcd.md) | Informer 机制的底层——Reflector 通过 List-Watch 协议从 APIServer 获取资源变更 |
+| [Helm](Helm.md) | Helm 管**部署编排**（Day 1：安装/升级/回滚），Operator 管**运行时运维**（Day 2：故障恢复/扩缩/备份） |
+| [幂等性](../../开发/分布式系统/幂等性.md) | Reconcile 函数的核心要求——同一个 key 多次入队，执行结果必须一致 |
+| [Leader Election](../../开发/分布式系统/分布式锁.md) | 多副本 Operator 通过 Lease 资源选主，只有 Leader 执行 Reconcile，避免冲突 |
+| [etcd](etcd.md) | 所有 CR 对象最终存储在 etcd 中，Informer 的 List-Watch 数据源头 |
+| [Device Plugin](Device%20Plugin.md) | GPU Operator 通过 Device Plugin 机制向 kubelet 注册 GPU 资源，供推理 Pod 申请 |
 
 ---
 
-### 九、Operator 成熟度模型
+<a id="s09"></a>
+
+## 09 · Operator 成熟度模型
 
 社区定义了 Operator 的 5 个成熟度等级（Operator Capability Levels）：
 
@@ -511,3 +547,7 @@ graph TB
 | **Level 3** | Full Lifecycle | 备份、恢复、故障转移 | etcd Operator：自动快照备份和恢复 |
 | **Level 4** | Deep Insights | 指标采集、日志聚合、告警 | Prometheus Operator：自动生成采集配置 |
 | **Level 5** | Auto Pilot | 自动扩缩、自动调优、自愈 | AI Operator：基于负载自动扩缩 GPU 实例 |
+
+---
+
+[← 上一篇 · Helm、配置管理与扩展模式](扩展模式与配置管理.md) · [本单元目录](../../CATALOG.md#unit-09) · [下一篇 · 集群访问控制、网络策略与可观测性 →](安全与可观测性.md)

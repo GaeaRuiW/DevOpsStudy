@@ -1,11 +1,31 @@
-## 并发编程 —— threading / multiprocessing / asyncio / 并发模式
+# Python 线程、进程与 asyncio
 
->
-> **关联主题**：[[Day01-Python语言内核]]、[[Day03-迭代器生成器与协程]]、[[IO模型]]、[[进程线程协程]]、[[Day05-Web框架深度]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 04 课
+
+> **学习目标**　针对 I/O 密集和计算密集任务选择并发方案。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · Python 并发模型概览](#s02)
+- [03 · threading 多线程](#s03)
+- [04 · multiprocessing 多进程](#s04)
+- [05 · concurrent.futures 统一接口](#s05)
+- [06 · asyncio 深度实战](#s06)
+- [07 · 并发模式实战](#s07)
+- [08 · 选型决策树](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Python 对象模型与内存管理](Day01-Python语言内核.md)、[Python 迭代器、生成器与协程](Day03-迭代器生成器与协程.md)、[IO模型](../../DevOps/操作系统/IO模型.md)、[进程线程协程](../../DevOps/操作系统/进程线程协程.md)、[FastAPI、Django 与 Flask](Day05-Web框架深度.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -36,9 +56,11 @@ graph TB
 
 ---
 
-### 一、Python 并发模型概览
+<a id="s02"></a>
 
-#### 1. 并发 vs 并行
+## 02 · Python 并发模型概览
+
+### 并发 vs 并行
 
 | | 并发 Concurrency | 并行 Parallelism |
 |---|---|---|
@@ -46,14 +68,14 @@ graph TB
 | **硬件** | 单核即可 | 需要多核 |
 | **Python** | threading / asyncio | multiprocessing |
 
-#### 2. CPU 密集 vs IO 密集：选型核心维度
+### CPU 密集 vs IO 密集：选型核心维度
 
 | 类型 | 特征 | 典型场景 | 瓶颈 |
 |------|------|---------|------|
 | **CPU 密集** | 大量计算，CPU 使用率高 | 图像处理、加密、科学计算 | CPU 算力 |
 | **IO 密集** | 大量等待，CPU 空闲 | 网络请求、文件读写、DB 查询 | IO 响应 |
 
-#### 3. 三方案适用矩阵
+### 三方案适用矩阵
 
 | | CPU 密集 | IO 密集 | 混合型 |
 |---|:---:|:---:|:---:|
@@ -61,7 +83,7 @@ graph TB
 | **multiprocessing** | ✅ 真并行 | ✅ 但开销大 | ✅ 最通用 |
 | **asyncio** | ❌ 单线程 | ✅✅ 最高效 | ⚠️ 需 `to_thread` 包装 |
 
-#### 4. 全方位对比表
+### 全方位对比表
 
 | 维度 | threading | multiprocessing | asyncio |
 |------|-----------|----------------|---------|
@@ -75,9 +97,11 @@ graph TB
 
 ---
 
-### 二、threading 多线程
+<a id="s03"></a>
 
-#### 1. GIL 下的真相
+## 03 · threading 多线程
+
+### GIL 下的真相
 
 ```python
 import threading, time
@@ -104,7 +128,7 @@ print(f"多线程: {time.perf_counter() - start:.2f}s")
 
 > **结论**：CPU 密集下多线程甚至**更慢**；IO 密集时线程等待 IO 会释放 GIL，多线程有效。
 
-#### 2. 创建线程与守护线程
+### 创建线程与守护线程
 
 ```python
 import threading
@@ -122,7 +146,7 @@ class MyThread(threading.Thread):
 # daemon=True：主线程退出时自动终止，不执行 finally / atexit
 ```
 
-#### 3. 同步原语
+### 同步原语
 
 ```python
 import threading
@@ -158,7 +182,7 @@ barrier = threading.Barrier(3)
 barrier.wait()  # 3 个线程都到达后一起继续
 ```
 
-#### 4. 线程安全数据结构
+### 线程安全数据结构
 
 ```python
 import queue
@@ -170,7 +194,7 @@ q.task_done()        # 配合 q.join() 使用
 # collections.deque：append/pop 原子（CPython 实现），但组合操作需加锁
 ```
 
-#### 5. 死锁与避免
+### 死锁与避免
 
 ```
 四个必要条件：互斥 / 持有并等待 / 不可抢占 / 循环等待
@@ -182,7 +206,7 @@ q.task_done()        # 配合 q.join() 使用
 # ✅ 修复：统一先 A 后 B
 ```
 
-#### 7. `threading.local()`
+### `threading.local()`
 
 ```python
 local_data = threading.local()
@@ -193,13 +217,15 @@ def worker(val):
 
 ---
 
-### 三、multiprocessing 多进程
+<a id="s04"></a>
 
-#### 1. 绕过 GIL
+## 04 · multiprocessing 多进程
+
+### 绕过 GIL
 
 每个进程有独立的 Python 解释器 + 独立 GIL + 独立内存空间，OS 层真并行。
 
-#### 2. 创建进程与 IPC
+### 创建进程与 IPC
 
 ```python
 import multiprocessing as mp
@@ -228,7 +254,7 @@ with mp.Manager() as m:
 
 > **性能**：`Value/Array` > `Queue` > `Manager`
 
-#### 3. 进程池 Pool
+### 进程池 Pool
 
 ```python
 if __name__ == "__main__":
@@ -239,7 +265,7 @@ if __name__ == "__main__":
             print(r)
 ```
 
-#### 4. `shared_memory` (Python 3.8+)
+### `shared_memory` (Python 3.8+)
 
 ```python
 from multiprocessing import shared_memory
@@ -251,7 +277,7 @@ arr = np.ndarray((10,), dtype=np.float64, buffer=shm.buf)  # 零拷贝！
 shm.close(); shm.unlink()
 ```
 
-#### 5. fork vs spawn
+### fork vs spawn
 
 | | fork | spawn |
 |---|---|---|
@@ -265,7 +291,7 @@ mp.set_start_method('spawn')          # 全局设置（一次性）
 ctx = mp.get_context('spawn')         # 推荐：context 不影响全局
 ```
 
-#### 6. CPU 密集多进程加速
+### CPU 密集多进程加速
 
 ```python
 if __name__ == "__main__":
@@ -285,9 +311,11 @@ if __name__ == "__main__":
 
 ---
 
-### 四、concurrent.futures 统一接口
+<a id="s05"></a>
 
-#### 1. 核心 API
+## 05 · concurrent.futures 统一接口
+
+### 核心 API
 
 ```python
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
@@ -308,7 +336,7 @@ with ThreadPoolExecutor(max_workers=5) as executor:  # 换成 ProcessPoolExecuto
         url, data = f.result()
 ```
 
-#### 2. 实战：并发请求 API
+### 实战：并发请求 API
 
 ```python
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -330,9 +358,11 @@ print(f"并发耗时: {time.perf_counter()-start:.2f}s")  # 远少于串行
 
 ---
 
-### 五、asyncio 深度实战
+<a id="s06"></a>
 
-#### 1. 事件循环核心
+## 06 · asyncio 深度实战
+
+### 事件循环核心
 
 ```mermaid
 graph TB
@@ -354,7 +384,7 @@ graph TB
 
 > 核心工作：检查 IO 就绪 + 定时器到期 → 就绪回调入队 → 逐个执行。单线程，靠切换协程实现并发。
 
-#### 2. `asyncio.run()` vs 手动管理
+### `asyncio.run()` vs 手动管理
 
 ```python
 # ✅ 推荐（3.7+）
@@ -366,7 +396,7 @@ loop.run_until_complete(main())
 loop.close()
 ```
 
-#### 3. Task vs Coroutine
+### Task vs Coroutine
 
 ```python
 async def main():
@@ -380,7 +410,7 @@ async def main():
     r1, r2 = await t1, await t2
 ```
 
-#### 4. 并发控制：gather / wait / as_completed / TaskGroup
+### 并发控制：gather / wait / as_completed / TaskGroup
 
 ```python
 # gather —— 等全部完成，结果保序
@@ -400,7 +430,7 @@ async with asyncio.TaskGroup() as tg:
 # 退出 async with 时所有任务已完成；异常抛 ExceptionGroup
 ```
 
-#### 5. 超时与限流
+### 超时与限流
 
 ```python
 # 超时
@@ -414,7 +444,7 @@ async def limited_fetch(url):
         return await real_fetch(url)
 ```
 
-#### 6. 在 async 中跑同步代码
+### 在 async 中跑同步代码
 
 ```python
 # to_thread (3.9+) —— 扔到线程池
@@ -426,7 +456,7 @@ result = await loop.run_in_executor(None, sync_func)          # 默认线程池
 result = await loop.run_in_executor(ProcessPoolExecutor(), cpu_func)  # 进程池
 ```
 
-#### 7. 常见陷阱
+### 常见陷阱
 
 ```python
 # ❌ 忘记 await → 协程对象未执行
@@ -439,7 +469,7 @@ time.sleep(5)  # 应该用 await asyncio.sleep(5)
 asyncio.create_task(coro())  # 应该 task = asyncio.create_task(coro())
 ```
 
-#### 8. 事件循环调度流程
+### 事件循环调度流程
 
 ```mermaid
 sequenceDiagram
@@ -461,9 +491,11 @@ sequenceDiagram
 
 ---
 
-### 六、并发模式实战
+<a id="s07"></a>
 
-#### 1. 异步生产者-消费者
+## 07 · 并发模式实战
+
+### 异步生产者-消费者
 
 ```python
 import asyncio
@@ -485,7 +517,7 @@ async def main():
     await asyncio.gather(producer(q,"P0"), producer(q,"P1"), consumer(q, 2))
 ```
 
-#### 2. Fan-out / Fan-in
+### Fan-out / Fan-in
 
 ```python
 async def fan_out_fan_in(items):
@@ -496,7 +528,7 @@ async def fan_out_fan_in(items):
     return await asyncio.gather(*tasks)                       # Fan-in
 ```
 
-#### 3. 令牌桶限流器
+### 令牌桶限流器
 
 ```python
 class TokenBucket:
@@ -515,7 +547,7 @@ class TokenBucket:
             return False
 ```
 
-#### 4. 优雅停机
+### 优雅停机
 
 ```python
 stop = asyncio.Event()
@@ -526,7 +558,7 @@ for sig in (signal.SIGINT, signal.SIGTERM):
 # worker 中循环检查 stop.is_set()
 ```
 
-#### 5. 异步爬虫（限流 + 超时 + 指数退避重试）
+### 异步爬虫（限流 + 超时 + 指数退避重试）
 
 ```python
 async def fetch_retry(session, url, sem, retries=3, timeout=10.0):
@@ -548,7 +580,9 @@ async def crawl(urls, concurrency=20):
 
 ---
 
-### 七、选型决策树
+<a id="s08"></a>
+
+## 08 · 选型决策树
 
 ```mermaid
 flowchart TD
@@ -568,16 +602,18 @@ flowchart TD
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```
 并发编程
 ├── 并发模型概览
-│   ├── 并发 vs 并行                → [[进程线程协程]]
-│   ├── CPU 密集 vs IO 密集         → [[IO模型]]
+│   ├── 并发 vs 并行                → 进程线程协程
+│   ├── CPU 密集 vs IO 密集         → IO模型
 │   └── 三方案对比矩阵
 ├── threading 多线程
-│   ├── GIL 真相                    → [[Day01-Python语言内核]]
+│   ├── GIL 真相                    → Python语言内核
 │   ├── 同步原语                    → Lock / RLock / Semaphore / Event / Condition
 │   ├── 线程安全                    → queue.Queue / deque
 │   ├── 死锁                        → 四条件 / 锁排序 / 超时
@@ -592,7 +628,7 @@ flowchart TD
 │   ├── ProcessPoolExecutor         → CPU 密集
 │   └── Future / as_completed       → 统一异步结果接口
 ├── asyncio
-│   ├── 事件循环                    → [[IO模型]] (epoll/kqueue)
+│   ├── 事件循环                    → IO模型 (epoll/kqueue)
 │   ├── Task vs Coroutine           → create_task 立即调度
 │   ├── gather / wait / TaskGroup   → 并发控制
 │   ├── Semaphore / timeout         → 限流 / 超时
@@ -604,8 +640,12 @@ flowchart TD
 │   ├── 限流器                      → 令牌桶 / Semaphore
 │   └── 优雅停机                    → signal + Event
 └── 关联
-    ├── [[Day01-Python语言内核]]     → GIL 详解
-    ├── [[Day03-迭代器生成器与协程]] → async/await 基础
-    ├── [[Day05-Web框架深度]]        → WSGI/ASGI 并发模型
-    └── [[IO模型]]                   → select/poll/epoll
+    ├── Python语言内核     → GIL 详解
+    ├── 迭代器生成器与协程 → async/await 基础
+    ├── Web框架深度        → WSGI/ASGI 并发模型
+    └── IO模型                   → select/poll/epoll
 ```
+
+---
+
+[← 上一篇 · Python 迭代器、生成器与协程](Day03-迭代器生成器与协程.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · FastAPI、Django 与 Flask →](Day05-Web框架深度.md)

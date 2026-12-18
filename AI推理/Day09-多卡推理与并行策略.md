@@ -1,14 +1,31 @@
-## 多卡推理与并行策略 —— 大模型单卡放不下怎么办
+# 多卡推理与并行策略
 
-> **关键词**：Tensor Parallel / Pipeline Parallel / Data Parallel / Expert Parallel / NCCL / AllReduce / AllGather / NVLink / 通信开销
-> **前置知识**：[[Day04-GPU架构与计算原理]]、[[Day08-Continuous Batching与调度]]、[[RDMA与RoCEv2]]
-> **和部署的关系**：70B+ 模型必须多卡推理（参见 [[大模型推理平台]]）。tensor_parallel_size 怎么设、为什么 2 卡不一定比 1 卡快、跨节点推理为什么慢——这些问题都在这里。
+[首页](../README.md) / [课程目录](../CATALOG.md) / [20 大模型推理原理](../CATALOG.md#unit-20) · 第 09 课
 
----
+> **学习目标**　显存容量、卡间带宽和延迟目标如何影响并行方式？
 
-## 一、为什么需要多卡推理
+<details>
+<summary>本篇目录 · 11 节</summary>
 
-### 1.1 单卡装不下
+- [01 · 为什么需要多卡推理](#s01)
+- [02 · 并行策略全景](#s02)
+- [03 · Tensor Parallel 详解](#s03)
+- [04 · Pipeline Parallel 详解](#s04)
+- [05 · Data Parallel（推理场景）](#s05)
+- [06 · Expert Parallel（MoE 模型）](#s06)
+- [07 · NCCL 与通信原语](#s07)
+- [08 · 跨节点推理（多机多卡）](#s08)
+- [09 · tensor_parallel_size 选型指南](#s09)
+- [10 · 常见多卡问题与排查](#s10)
+- [11 · 本章小结](#s11)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要多卡推理
+
+### 单卡装不下
 
 ```
 模型权重显存（FP16 = 每参数 2 字节）：
@@ -18,23 +35,23 @@
   Llama-3-70B   -> 70B x 2 = 140 GB    一张 A100 (80GB) 装不下！
   DeepSeek-V3   -> 671B x 2 = 1342 GB  17 张 A100 才够放权重
 
-还没算 KV Cache（Day06）和引擎开销（约 1-2 GB CUDA 上下文）。
+还没算 KV Cache（20.06）和引擎开销（约 1-2 GB CUDA 上下文）。
 ```
 
-**类比**：一个 Node 内存不够跑这个 Pod——要么资源瘦身（量化），要么拆分到多 Node（多卡并行）。两个手段经常组合使用（详见 [[Device Plugin]]）。
+**类比**：一个 Node 内存不够跑这个 Pod——要么资源瘦身（量化），要么拆分到多 Node（多卡并行）。两个手段经常组合使用（详见 [Device Plugin](../DevOps/kubernetes/Device%20Plugin.md)）。
 
-### 1.2 装得下也未必够快
+### 装得下也未必够快
 
 ```
 Llama-3-70B INT4 量化：35 GB -> 能塞进一张 A100-80GB
 
-但 Decode 延迟取决于搬运权重的时间（Day04 memory-bound）：
+但 Decode 延迟取决于搬运权重的时间（20.04 memory-bound）：
   单卡：35 GB / 2039 GB/s = 17.2 ms/step
   4 卡：8.75 GB / 2039 GB/s = 4.3 ms/step + 通信开销
 多卡可以降低延迟，但通信开销是代价。
 ```
 
-### 1.3 多卡不一定更快
+### 多卡不一定更快
 
 新手最常踩的坑——以为加卡一定提速：
 
@@ -49,7 +66,9 @@ Llama-3-8B (FP16, 16GB) 单卡 vs 双卡：
 
 ---
 
-## 二、并行策略全景
+<a id="s02"></a>
+
+## 02 · 并行策略全景
 
 ```
 1) Tensor Parallel (TP) -- 每一层切开，分给多卡
@@ -92,9 +111,11 @@ Llama-3-8B (FP16, 16GB) 单卡 vs 双卡：
 
 ---
 
-## 三、Tensor Parallel 详解
+<a id="s03"></a>
 
-### 3.1 权重矩阵怎么切
+## 03 · Tensor Parallel 详解
+
+### 权重矩阵怎么切
 
 ```
 Y = X * W     (X: 输入, W: 权重, Y: 输出)
@@ -110,7 +131,7 @@ Y = X * W     (X: 输入, W: 权重, Y: 输出)
   合并：Y = Y0+Y1+Y2+Y3     -> AllReduce 操作
 ```
 
-### 3.2 Attention 和 FFN 的切法
+### Attention 和 FFN 的切法
 
 Attention 按头切分（天然适合）：
 
@@ -129,7 +150,7 @@ Llama-3-70B 有 8 KV 头: TP=1/2/4/8 可以, TP=3/5/6 不行
 这就是为什么 TP 通常是 2 的幂次。
 ```
 
-### 3.3 通信模式：每层 2 次 AllReduce
+### 通信模式：每层 2 次 AllReduce
 
 ```
 一个 Transformer 层的 TP 执行流程：
@@ -149,7 +170,7 @@ Llama-3-70B 有 8 KV 头: TP=1/2/4/8 可以, TP=3/5/6 不行
 
 N 层模型，每个 decode step = 2N 次 AllReduce。
 
-### 3.4 实例：Llama-3-70B, TP=4, 4xA100-80G
+### 实例：Llama-3-70B, TP=4, 4xA100-80G
 
 ```
 权重：140 GB / 4 = 35 GB/卡（剩 45 GB 给 KV Cache）
@@ -163,7 +184,7 @@ N 层模型，每个 decode step = 2N 次 AllReduce。
                    加上 160 次启动延迟，实际更高
 ```
 
-### 3.5 铁律：TP 必须在 NVLink 互连的 GPU 间使用
+### 铁律：TP 必须在 NVLink 互连的 GPU 间使用
 
 ```
 ┌────────────┬──────────────┬──────────────────┐
@@ -187,9 +208,11 @@ nvidia-smi topo -m
 
 ---
 
-## 四、Pipeline Parallel 详解
+<a id="s04"></a>
 
-### 4.1 按层分配
+## 04 · Pipeline Parallel 详解
+
+### 按层分配
 
 ```
 Llama-3-70B (80 层), PP=4:
@@ -202,7 +225,7 @@ Llama-3-70B (80 层), PP=4:
   远小于 TP 的 160 次 AllReduce
 ```
 
-### 4.2 致命缺陷：流水线气泡
+### 致命缺陷：流水线气泡
 
 ```
 单请求场景下（PP=4）：
@@ -214,12 +237,12 @@ GPU 2: [空闲.......] [空闲.......] [计算 L40-59] [空闲.......]
 GPU 3: [空闲.......] [空闲.......] [空闲.......] [计算 L60-79]
 
 每卡只有 1/4 时间在干活！这就是流水线气泡 (Pipeline Bubble)。
-训练（详见 [[千卡AI训练集群调度]]）和离线批处理可以用微批次填充流水线，但在线推理很难凑够。
+训练（详见 千卡AI训练集群调度）和离线批处理可以用微批次填充流水线，但在线推理很难凑够。
 ```
 
 **类比**：微服务调用链 A->B->C->D，每个 5ms，总延迟 20ms 不是 5ms。
 
-### 4.3 PP 适用场景
+### PP 适用场景
 
 | 场景 | 是否适合 PP | 原因 |
 |------|-----------|------|
@@ -231,7 +254,9 @@ GPU 3: [空闲.......] [空闲.......] [空闲.......] [计算 L60-79]
 
 ---
 
-## 五、Data Parallel（推理场景）
+<a id="s05"></a>
+
+## 05 · Data Parallel（推理场景）
 
 DP 在推理场景下就是"开多个副本"，最简单的策略：
 
@@ -266,9 +291,11 @@ CUDA_VISIBLE_DEVICES=2,3 python -m vllm.entrypoints.openai.api_server \
 
 ---
 
-## 六、Expert Parallel（MoE 模型）
+<a id="s06"></a>
 
-### 6.1 MoE 简介
+## 06 · Expert Parallel（MoE 模型）
+
+### MoE 简介
 
 ```
 传统 Dense 模型（Llama）：每 Token 经过全部 FFN 权重
@@ -285,7 +312,7 @@ MoE 层结构：
   Input -> [Router 门控] -> 选中专家 -> 各专家独立计算 -> 加权合并 -> Output
 ```
 
-### 6.2 EP 怎么做
+### EP 怎么做
 
 ```
 DeepSeek-V3, 256 专家, EP=8:
@@ -304,13 +331,15 @@ DeepSeek-V3, 256 专家, EP=8:
 
 ---
 
-## 七、NCCL 与通信原语
+<a id="s07"></a>
 
-NCCL（NVIDIA Collective Communications Library）是多 GPU 通信的核心库。推理引擎通过 NCCL 发起集合通信，NCCL 自动选择最优路径（NVLink/PCIe/RDMA）。关于 NCCL 底层和 RDMA 集成，参见 [[RDMA与RoCEv2]] 第五节。
+## 07 · NCCL 与通信原语
+
+NCCL（NVIDIA Collective Communications Library）是多 GPU 通信的核心库。推理引擎通过 NCCL 发起集合通信，NCCL 自动选择最优路径（NVLink/PCIe/RDMA）。关于 NCCL 底层和 RDMA 集成，参见 [RDMA与RoCEv2](../DevOps/网络/RDMA与RoCEv2.md) 第五节。
 
 **类比**：NCCL 之于 GPU 通信，就像 CNI 之于 K8s 网络——通过抽象层操作，不直接碰硬件。
 
-### 7.1 核心通信原语（带 ASCII 示意）
+### 核心通信原语（带 ASCII 示意）
 
 ```
 1) AllReduce -- TP 核心操作：各卡部分结果求和，结果广播到所有卡
@@ -332,7 +361,7 @@ NCCL（NVIDIA Collective Communications Library）是多 GPU 通信的核心库�
 5) Send/Recv -- PP 专用：相邻 GPU 点对点传输
 ```
 
-### 7.2 并行策略与原语对应
+### 并行策略与原语对应
 
 ```
 +-------------------+-----------------+--------------------------+
@@ -345,7 +374,7 @@ NCCL（NVIDIA Collective Communications Library）是多 GPU 通信的核心库�
 +-------------------+-----------------+--------------------------+
 ```
 
-### 7.3 通信性能取决于互连带宽
+### 通信性能取决于互连带宽
 
 ```
 带宽层级：
@@ -358,9 +387,11 @@ NCCL（NVIDIA Collective Communications Library）是多 GPU 通信的核心库�
 
 ---
 
-## 八、跨节点推理（多机多卡）
+<a id="s08"></a>
 
-### 8.1 什么时候需要跨节点
+## 08 · 跨节点推理（多机多卡）
+
+### 什么时候需要跨节点
 
 单节点通常最多 8 GPU。8 卡装不下才跨节点：
 
@@ -370,16 +401,16 @@ Llama-3-405B FP16 810GB:  8xA100 TP=8 每卡 101GB  -> 单卡放不下，需 2+ 
 DeepSeek-V3  FP16 1342GB: 需 3+ 节点
 ```
 
-### 8.2 带宽鸿沟
+### 带宽鸿沟
 
-这是 [[RDMA与RoCEv2]] 中已深入理解的领域：
+这是 [RDMA与RoCEv2](../DevOps/网络/RDMA与RoCEv2.md) 中已深入理解的领域：
 
 ```
 NVLink (A100):  600 GB/s          节点间 RDMA 400G: ~50 GB/s
 带宽比 = 600/50 = 12x            跨节点做 TP（每层 2x AllReduce）极低效
 ```
 
-### 8.3 黄金法则：节点内 TP，节点间 PP
+### 黄金法则：节点内 TP，节点间 PP
 
 ```
 4 节点 x 8 GPU 部署 Llama-3-405B:
@@ -396,9 +427,9 @@ NVLink (A100):  600 GB/s          节点间 RDMA 400G: ~50 GB/s
        TP=8 内部                PP=4 跨节点
 ```
 
-### 8.4 跨节点网络检查清单
+### 跨节点网络检查清单
 
-部署前参考 [[RDMA与RoCEv2]] 笔记确认：
+部署前参考 [RDMA与RoCEv2](../DevOps/网络/RDMA与RoCEv2.md) 笔记确认：
 
 ```bash
 # 1. RDMA 可用？
@@ -420,20 +451,22 @@ NCCL_DEBUG=INFO                 # 调试日志
 # 5. 如果 TCP 回退（无 RDMA）：带宽降 4x，延迟升 10x，跨节点 TP 不可用
 ```
 
-### 8.5 跨节点前先考虑替代方案
+### 跨节点前先考虑替代方案
 
 ```
 决策优先级：
-  1. 能量化就量化（Day05）: 70B FP16 140GB -> INT4 35GB 单卡搞定
+  1. 能量化就量化（20.05）: 70B FP16 140GB -> INT4 35GB 单卡搞定
   2. 能用更小模型就换
   3. 实在不行才跨节点，TP 节点内 + PP 跨节点
 ```
 
 ---
 
-## 九、tensor_parallel_size 选型指南
+<a id="s09"></a>
 
-### 9.1 决策树
+## 09 · tensor_parallel_size 选型指南
+
+### 决策树
 
 ```
 模型 FP16 大小 = M GB，单卡可用显存 = G GB
@@ -449,7 +482,7 @@ NCCL_DEBUG=INFO                 # 调试日志
      跨节点 TP=8 + PP（或先试量化！）
 ```
 
-### 9.2 约束条件
+### 约束条件
 
 ```
 1. TP 必须整除 num_kv_heads（GQA 模型）和 num_attention_heads
@@ -458,7 +491,7 @@ NCCL_DEBUG=INFO                 # 调试日志
 3. TP 越大通信开销越大（TP=8 有 7 个通信对 vs TP=2 只有 1 个）
 ```
 
-### 9.3 常见模型选型速查表
+### 常见模型选型速查表
 
 ```
 +--------------------+----------+--------+------------------+------------------+
@@ -475,7 +508,7 @@ NCCL_DEBUG=INFO                 # 调试日志
      H200 有 141GB 显存，70B 可 TP=1+量化
 ```
 
-### 9.4 vLLM / SGLang 参数
+### vLLM / SGLang 参数
 
 ```bash
 # vLLM 单节点
@@ -497,9 +530,11 @@ python -m vllm.entrypoints.openai.api_server \
 
 ---
 
-## 十、常见多卡问题与排查
+<a id="s10"></a>
 
-### 10.1 TP=2 反而比 TP=1 慢
+## 10 · 常见多卡问题与排查
+
+### TP=2 反而比 TP=1 慢
 
 ```
 原因：GPU 间是 PCIe 不是 NVLink，通信开销 > 计算收益
@@ -507,7 +542,7 @@ python -m vllm.entrypoints.openai.api_server \
 解决：小模型用 TP=1 + DP 扩展吞吐；需要低延迟考虑量化而非加卡
 ```
 
-### 10.2 NCCL 超时启动失败
+### NCCL 超时启动失败
 
 ```
 报错：RuntimeError: NCCL communicator was aborted due to timeout
@@ -519,10 +554,10 @@ python -m vllm.entrypoints.openai.api_server \
   4. iptables -L -n | grep DROP                  # 防火墙拦了？
   5. nvidia-smi topo -m                          # GPU 互相可见？
   6. 跨节点: ibstat; ibv_devinfo                 # RDMA 正常？
-     -> 参见 [[RDMA与RoCEv2]] 7.1 节
+     -> 参见 RDMA与RoCEv2 7.1 节
 ```
 
-### 10.3 TP=4 吞吐不是 TP=1 的 4 倍
+### TP=4 吞吐不是 TP=1 的 4 倍
 
 ```
 这是正常的！区分两个维度：
@@ -533,7 +568,7 @@ python -m vllm.entrypoints.openai.api_server \
 结论：要延迟用 TP，要吞吐用 DP
 ```
 
-### 10.4 跨节点推理极慢
+### 跨节点推理极慢
 
 ```
 排查步骤：
@@ -542,10 +577,10 @@ python -m vllm.entrypoints.openai.api_server \
   3. mlnx_qos / ethtool -S        # PFC/ECN 无损网络配置（RoCEv2）
   4. nvidia-smi topo -m            # GPU 和 NIC 在同一 NUMA node？
   5. 能否量化/换小模型避免跨节点？
-  -> 详见 [[RDMA与RoCEv2]] 7.2 节
+  -> 详见 RDMA与RoCEv2 7.2 节
 ```
 
-### 10.5 速查表
+### 速查表
 
 ```
 +---------------------------+----------------------------+-----------------------+
@@ -562,7 +597,9 @@ python -m vllm.entrypoints.openai.api_server \
 
 ---
 
-## 十一、本章小结
+<a id="s11"></a>
+
+## 11 · 本章小结
 
 ```
 +------------------------------------------------------------------+
@@ -590,4 +627,6 @@ python -m vllm.entrypoints.openai.api_server \
 +------------------------------------------------------------------+
 ```
 
-**下一天预告**：[[Day10-推理优化技术]] 将讲解 FlashAttention（注意力计算加速）、Speculative Decoding（投机解码，用小模型加速大模型）、Prefix Caching（前缀缓存，减少重复 Prefill）、以及 MoE 模型的推理特点。这些都是在"硬件并行"之上的"算法层优化"。
+---
+
+[← 上一篇 · 连续批处理与请求调度](Day08-Continuous%20Batching与调度.md) · [本单元目录](../CATALOG.md#unit-20) · [下一篇 · FlashAttention、前缀缓存与投机解码 →](Day10-高级推理优化技术.md)

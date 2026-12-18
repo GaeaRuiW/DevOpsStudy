@@ -1,10 +1,28 @@
-## Day 03 — LangGraph 核心概念与开发实战
+# LangGraph 状态与工作流
 
----
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [24 Agent 工具与协作](../../CATALOG.md#unit-24) · 第 03 课
 
-### 一、为什么需要 LangGraph？
+> **学习目标**　如何保存中间状态并从中断位置恢复？
 
-#### 1.1 LangChain 的局限性
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 为什么需要 LangGraph？](#s01)
+- [02 · LangGraph 核心概念](#s02)
+- [03 · LangGraph v1.0 API 变更（重要迁移指南）](#s03)
+- [04 · 条件边与 should_continue 函数](#s04)
+- [05 · Checkpointing —— 状态持久化](#s05)
+- [06 · 完整 ReAct Agent 代码示例](#s06)
+- [07 · create_react_agent 预构建助手](#s07)
+- [08 · LangGraph vs LangChain 对比](#s08)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要 LangGraph？
+
+### LangChain 的局限性
 
 > **LangChain** 最初以"链式调用"（Chain）为核心抽象，适合线性的 Prompt → LLM → Output 流程。
 
@@ -33,7 +51,7 @@ LangChain AgentExecutor 的问题：
 └─────────────────────────────────────┘
 ```
 
-#### 1.2 LangGraph 是什么？
+### LangGraph 是什么？
 
 > **LangGraph = 基于图（Graph）的 Agent 工作流引擎**
 
@@ -60,9 +78,11 @@ LangGraph 的优势：
 
 ---
 
-### 二、LangGraph 核心概念
+<a id="s02"></a>
 
-#### 2.1 六大核心组件
+## 02 · LangGraph 核心概念
+
+### 六大核心组件
 
 > **StateGraph / State / Node / Edge / START / END** —— 构成 LangGraph 的基本要素。
 
@@ -81,7 +101,7 @@ LangGraph 的优势：
                    └──────────────────────────────────┘
 ```
 
-#### 2.2 State —— 状态定义
+### State —— 状态定义
 
 > **State** 使用 `TypedDict` 定义，配合 `Annotated` 和 **reducer 函数** 控制状态更新方式。
 
@@ -108,7 +128,7 @@ state["messages"] = [new_msg]  # 自动 append 到已有列表
 # 等效于: state["messages"] = old_messages + [new_msg]
 ```
 
-#### 2.3 Node —— 节点
+### Node —— 节点
 
 > **Node（节点）** 是图中的处理单元，本质是一个 **接收 State、返回 State 更新** 的函数。
 
@@ -124,7 +144,7 @@ def chatbot(state: AgentState):
     return {"messages": [response]}  # 只需返回需要更新的字段
 ```
 
-#### 2.4 Edge —— 边
+### Edge —— 边
 
 > **Edge（边）** 定义节点之间的流转关系，分为 **普通边** 和 **条件边**。
 
@@ -147,11 +167,13 @@ graph_builder.add_conditional_edges("chatbot", should_continue)
 
 ---
 
-### 三、LangGraph v1.0 API 变更（重要迁移指南）
+<a id="s03"></a>
+
+## 03 · LangGraph v1.0 API 变更（重要迁移指南）
 
 > **注意：** LangGraph v1.0 对旧版 API 做了大量清理，以下是关键变更。
 
-#### 3.1 API 变更对照表
+### API 变更对照表
 
 | 旧 API (v0.x) | 新 API (v1.0+) | 说明 |
 |---------------|----------------|------|
@@ -161,7 +183,7 @@ graph_builder.add_conditional_edges("chatbot", should_continue)
 | `ToolInvocation` | `ToolCall` | 工具调用对象重命名 |
 | `from langgraph.prebuilt import ...` | 路径不变，但部分函数签名变了 | 注意参数变化 |
 
-#### 3.2 条件边的新旧写法对比
+### 条件边的新旧写法对比
 
 ```python
 # ===== 旧写法 (v0.x) =====
@@ -193,9 +215,11 @@ graph.add_conditional_edges("chatbot", should_continue)
 
 ---
 
-### 四、条件边与 should_continue 函数
+<a id="s04"></a>
 
-#### 4.1 条件边的工作原理
+## 04 · 条件边与 should_continue 函数
+
+### 条件边的工作原理
 
 ```text
 条件边执行流程：
@@ -219,7 +243,7 @@ graph.add_conditional_edges("chatbot", should_continue)
                  └──▶ chatbot (继续循环)
 ```
 
-#### 4.2 完整的 should_continue 实现
+### 完整的 should_continue 实现
 
 ```python
 from langgraph.graph import END
@@ -244,11 +268,13 @@ def should_continue(state: AgentState) -> str:
 
 ---
 
-### 五、Checkpointing —— 状态持久化
+<a id="s05"></a>
+
+## 05 · Checkpointing —— 状态持久化
 
 > **Checkpointer** 让 LangGraph 能够在每个节点执行后保存状态快照，支持回退、恢复和人工介入。
 
-#### 5.1 三种 Checkpointer
+### 三种 Checkpointer
 
 ```python
 # 1. MemorySaver —— 内存存储（仅开发/测试）
@@ -266,7 +292,7 @@ checkpointer = PostgresSaver.from_conn_string(
 )
 ```
 
-#### 5.2 使用 Checkpointer
+### 使用 Checkpointer
 
 ```python
 # 编译时传入 checkpointer
@@ -289,7 +315,7 @@ result2 = graph.invoke(
 # LLM 能记住：你叫张三
 ```
 
-#### 5.3 Human-in-the-Loop（人工介入）
+### Human-in-the-Loop（人工介入）
 
 > **interrupt_before** 参数让图在执行到指定节点前暂停，等待人工审批。
 
@@ -321,7 +347,7 @@ result = graph.invoke(
 )
 ```
 
-#### 5.4 流式输出 (Streaming)
+### 流式输出 (Streaming)
 
 > 生产环境中，用户需要看到 Agent 的中间步骤而非等待最终结果。
 > LangGraph 提供三种流式模式。
@@ -358,11 +384,13 @@ async for event in graph.astream_events({"messages": [...]}, version="v2"):
 
 ---
 
-### 六、完整 ReAct Agent 代码示例
+<a id="s06"></a>
+
+## 06 · 完整 ReAct Agent 代码示例
 
 > **ReAct（Reasoning + Acting）** 是最经典的 Agent 模式：LLM 思考 → 调用工具 → 观察结果 → 继续思考。
 
-#### 6.1 定义工具
+### 定义工具
 
 ```python
 from langchain_core.tools import tool
@@ -390,7 +418,7 @@ def calculator(expression: str) -> str:
 tools = [get_weather, calculator]
 ```
 
-#### 6.2 构建完整的 ReAct Agent
+### 构建完整的 ReAct Agent
 
 ```python
 from typing import TypedDict, Annotated
@@ -464,7 +492,7 @@ response = graph.invoke(
 print(response["messages"][-1].content)
 ```
 
-#### 6.3 执行流程追踪
+### 执行流程追踪
 
 ```text
 用户输入: "北京今天天气怎么样？"
@@ -487,7 +515,9 @@ Step 5: chatbot → should_continue → END
 
 ---
 
-### 七、create_react_agent 预构建助手
+<a id="s07"></a>
+
+## 07 · create_react_agent 预构建助手
 
 > LangGraph 提供了 **create_react_agent** 快速创建标准 ReAct Agent，无需手动建图。
 
@@ -522,7 +552,9 @@ print(result["messages"][-1].content)
 
 ---
 
-### 八、LangGraph vs LangChain 对比
+<a id="s08"></a>
+
+## 08 · LangGraph vs LangChain 对比
 
 | 维度 | LangChain (Chain/AgentExecutor) | LangGraph |
 |------|-------------------------------|-----------|
@@ -538,3 +570,7 @@ print(result["messages"][-1].content)
 | **关系** | LangGraph 是 LangChain 生态的一部分 | 可独立使用，也可集成 LangChain |
 
 > **总结：** LangChain 解决"如何调用 LLM"，LangGraph 解决"如何编排 Agent 的复杂工作流"。
+
+---
+
+[← 上一篇 · MCP 协议与服务端开发](Day02-MCP协议详解与Server开发.md) · [本单元目录](../../CATALOG.md#unit-24) · [下一篇 · 多 Agent 协作架构 →](Day04-多Agent架构模式.md)

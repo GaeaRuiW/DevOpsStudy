@@ -1,11 +1,30 @@
-## 高可用与分库分表
+# MySQL 高可用与分库分表
 
->
-> **关联主题**：高可用是数据库生产部署的核心。主从复制依赖 [[Day02-事务与MVCC]] 中的 binlog 两阶段提交。分库分表后的锁问题关联 [[Day03-锁机制]]。分片键的索引设计关联 [[Day01-索引与B+树]]。慢查询在分库分表后更复杂，见 [[Day05-慢查询优化]]。分布式事务关联 [[CAP与BASE]]。分布式 ID 和幂等关联 [[幂等性]]。跨服务数据一致性关联 [[分布式锁]]。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 04 课
+
+> **学习目标**　区分复制延迟、读写分离和分片各自要解决的问题。
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 全景：MySQL 高可用架构知识地图](#s01)
+- [02 · 主从复制原理](#s02)
+- [03 · 主从延迟](#s03)
+- [04 · 读写分离](#s04)
+- [05 · 分库分表](#s05)
+- [06 · 数据迁移](#s06)
+- [07 · 其他 HA 方案](#s07)
+- [08 · 知识地图](#s08)
+
+</details>
+
+> **延伸阅读**　高可用是数据库生产部署的核心。主从复制依赖 [MySQL 事务与 MVCC](Day02-事务与MVCC.md) 中的 binlog 两阶段提交。分库分表后的锁问题关联 [MySQL 锁与并发控制](Day03-锁机制.md)。分片键的索引设计关联 [MySQL 索引与 B+ 树](Day01-索引与B+树.md)。慢查询在分库分表后更复杂，见 [MySQL 慢查询与执行计划](Day05-慢查询优化.md)。分布式事务关联 [CAP与BASE](../分布式系统/CAP与BASE.md)。分布式 ID 和幂等关联 [幂等性](../分布式系统/幂等性.md)。跨服务数据一致性关联 [分布式锁](../分布式系统/分布式锁.md)。
 
 ---
 
-### 零、全景：MySQL 高可用架构知识地图
+<a id="s01"></a>
+
+## 01 · 全景：MySQL 高可用架构知识地图
 
 ```mermaid
 graph TB
@@ -33,9 +52,11 @@ graph TB
 
 ---
 
-### 一、主从复制原理
+<a id="s02"></a>
 
-#### 1. 三步链路：binlog → relay log → SQL apply
+## 02 · 主从复制原理
+
+### 三步链路：binlog → relay log → SQL apply
 
 ```mermaid
 sequenceDiagram
@@ -62,7 +83,7 @@ SHOW SLAVE STATUS\G
 -- Retrieved_Gtid_Set / Executed_Gtid_Set
 ```
 
-#### 2. 三种复制模式对比
+### 三种复制模式对比
 
 | 维度 | **异步复制** | **半同步复制** | **组复制（MGR）** |
 |------|-------------|---------------|------------------|
@@ -81,7 +102,7 @@ INSTALL PLUGIN rpl_semi_sync_slave SONAME 'semisync_slave.so';
 SET GLOBAL rpl_semi_sync_slave_enabled = 1;
 ```
 
-#### 3. binlog 三种格式
+### binlog 三种格式
 
 | 格式 | 记录内容 | 优点 | 缺点 |
 |------|---------|------|------|
@@ -89,7 +110,7 @@ SET GLOBAL rpl_semi_sync_slave_enabled = 1;
 | **Row** | 行变更前后数据 | ✅ **最安全，生产推荐** | ⚠️ 大批量 UPDATE 日志量大 |
 | **Mixed** | 自动选择 | ⚠️ 折中 | ⚠️ 边界 case 仍不安全 |
 
-#### 4. GTID 全局事务标识
+### GTID 全局事务标识
 
 GTID = `server_uuid:transaction_id`，每个事务全局唯一，故障切换时自动找到断点。
 
@@ -108,9 +129,11 @@ SELECT @@GLOBAL.gtid_executed;
 
 ---
 
-### 二、主从延迟
+<a id="s03"></a>
 
-#### 1. 延迟原因
+## 03 · 主从延迟
+
+### 延迟原因
 
 ```mermaid
 graph TB
@@ -127,7 +150,7 @@ graph TB
     style LOAD fill:#fdebd0,stroke:#e67e22
 ```
 
-#### 2. 并行复制演进
+### 并行复制演进
 
 | 版本 | 并行策略 | 限制 |
 |------|---------|------|
@@ -143,7 +166,7 @@ SET GLOBAL slave_parallel_workers = 16;
 SET GLOBAL slave_preserve_commit_order = 1;
 ```
 
-#### 3. 监控与解决
+### 监控与解决
 
 ```bash
 # pt-heartbeat（最精确）：主库每秒写入心跳，从库计算差值
@@ -168,9 +191,11 @@ SELECT WAIT_FOR_EXECUTED_GTID_SET('uuid:1-500', 1);  -- 0=追上，1=超时降�
 
 ---
 
-### 三、读写分离
+<a id="s04"></a>
 
-#### 1. 应用层 vs 中间件层
+## 04 · 读写分离
+
+### 应用层 vs 中间件层
 
 ```mermaid
 graph LR
@@ -193,11 +218,11 @@ graph LR
 | **性能** | ✅ 无额外网络跳转 | ⚠️ 多一跳（< 1ms） |
 | **适用** | 中小团队、微服务 | 大团队、统一管控 |
 
-#### 2. 一致性问题与解决
+### 一致性问题与解决
 
 写后立即读从库 → 从库未同步 → **查不到数据！** 解决：①写后读强制走主库；②GTID 等待；③缓存过渡；④会话粘性。
 
-#### 3. 连接池与 ProxySQL 配置
+### 连接池与 ProxySQL 配置
 
 ```yaml
 # HikariCP 读写分离（Spring Boot）
@@ -222,9 +247,11 @@ INSERT INTO mysql_query_rules (rule_id, match_pattern, destination_hostgroup, ap
 
 ---
 
-### 四、分库分表
+<a id="s05"></a>
 
-#### 1. 垂直分库 vs 水平分表
+## 05 · 分库分表
+
+### 垂直分库 vs 水平分表
 
 ```mermaid
 graph LR
@@ -246,7 +273,7 @@ graph LR
 
 > **经验阈值**：单表超 **2000 万行**或 **10GB** → 水平分表；单库超 **5000 QPS 写入** → 分库。
 
-#### 2. 分片键选择原则
+### 分片键选择原则
 
 | 原则 | 说明 | 反例 |
 |------|------|------|
@@ -255,7 +282,7 @@ graph LR
 | **查询友好** | 核心查询含分片键 | ❌ 用 `user_id` 分但常按 `order_id` 查 |
 | **稳定不变** | 分片键不可修改 | ❌ 用可变字段 → 数据迁移噩梦 |
 
-#### 3. 分片算法
+### 分片算法
 
 | 算法 | 原理 | 优点 | 缺点 |
 |------|------|------|------|
@@ -263,7 +290,7 @@ graph LR
 | **Range** | 按范围分段 | ✅ 范围查询友好 | ❌ 热点集中在最新分片 |
 | **一致性哈希** | 哈希环 + 虚拟节点 | ✅ 扩容只迁相邻数据 | ⚠️ 实现复杂 |
 
-#### 4. 分表后的四大难题
+### 分表后的四大难题
 
 **难题一：跨分片 JOIN**
 
@@ -323,7 +350,7 @@ UPDATE id_generator SET max_id = max_id + step WHERE biz_tag = 'order';
 | **本地消息表** | ✅ 最终一致 | ✅ 简单可靠 | **推荐方案** |
 | **Seata AT** | ✅ 最终一致 | ⚠️ 框架开销 | Java 生态 |
 
-#### 5. ShardingSphere 架构
+### ShardingSphere 架构
 
 ```mermaid
 graph TB
@@ -365,9 +392,11 @@ spring:
 
 ---
 
-### 五、数据迁移
+<a id="s06"></a>
 
-#### 1. 双写迁移方案（不停机四阶段）
+## 06 · 数据迁移
+
+### 双写迁移方案（不停机四阶段）
 
 ```mermaid
 graph LR
@@ -382,7 +411,7 @@ graph LR
 
 > **关键风险**：旧库写成功、新库写失败 → 记录补偿队列，异步重试 + 定时对账。
 
-#### 2. binlog 增量同步
+### binlog 增量同步
 
 ```bash
 # Canal（阿里开源）：伪装从库，实时解析 binlog → 写入新库
@@ -393,9 +422,11 @@ pt-table-checksum --databases=mydb --tables=orders h=master,u=root,p=xxx
 
 ---
 
-### 六、其他 HA 方案
+<a id="s07"></a>
 
-#### 1. MHA（Master High Availability）
+## 07 · 其他 HA 方案
+
+### MHA（Master High Availability）
 
 ```mermaid
 graph TB
@@ -410,7 +441,7 @@ graph TB
 
 切换速度 10-30s。局限：Manager 单点、不支持自动扩展。
 
-#### 2. InnoDB Cluster（MySQL 8.0 原生 HA）
+### InnoDB Cluster（MySQL 8.0 原生 HA）
 
 | 组件 | 角色 |
 |------|------|
@@ -425,7 +456,7 @@ cluster.addInstance('root@secondary1:3306')
 cluster.status()
 ```
 
-#### 3. 云 RDS HA
+### 云 RDS HA
 
 | 能力 | 说明 |
 |------|------|
@@ -435,22 +466,24 @@ cluster.status()
 
 ---
 
-### 知识地图
+<a id="s08"></a>
 
-| Day | 主题 | 笔记链接 | 与本文关联 |
+## 08 · 知识地图
+
+| 课次 | 主题 | 笔记链接 | 与本文关联 |
 |-----|------|---------|-----------|
-| Day 1 | 索引与 B+ 树 | [[Day01-索引与B+树]] | 分片键的索引设计影响查询性能 |
-| Day 2 | 事务与 MVCC | [[Day02-事务与MVCC]] | binlog 两阶段提交是主从复制基础 |
-| Day 3 | 锁机制 | [[Day03-锁机制]] | 分库分表后跨分片无法用行锁保证一致性 |
-| **Day 4** | **高可用与分库分表** | **📍 当前文档** | — |
-| Day 5 | 慢查询优化 | [[Day05-慢查询优化]] | 分表后 EXPLAIN 需关注分片路由 |
-| 主 Vault | 分布式锁 | [[分布式锁]] | 跨分片操作需分布式锁协调 |
-| 主 Vault | CAP 与 BASE | [[CAP与BASE]] | 分库分表本质是分布式系统 |
-| 主 Vault | 幂等性 | [[幂等性]] | 分布式 ID + 幂等保证跨分片安全 |
+| 13.01 | 索引与 B+ 树 | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | 分片键的索引设计影响查询性能 |
+| 13.02 | 事务与 MVCC | [MySQL 事务与 MVCC](Day02-事务与MVCC.md) | binlog 两阶段提交是主从复制基础 |
+| 13.03 | 锁机制 | [MySQL 锁与并发控制](Day03-锁机制.md) | 分库分表后跨分片无法用行锁保证一致性 |
+| **13.04** | **高可用与分库分表** | **📍 当前文档** | — |
+| 13.05 | 慢查询优化 | [MySQL 慢查询与执行计划](Day05-慢查询优化.md) | 分表后 EXPLAIN 需关注分片路由 |
+| 主 Vault | 分布式锁 | [分布式锁](../分布式系统/分布式锁.md) | 跨分片操作需分布式锁协调 |
+| 主 Vault | CAP 与 BASE | [CAP与BASE](../分布式系统/CAP与BASE.md) | 分库分表本质是分布式系统 |
+| 主 Vault | 幂等性 | [幂等性](../分布式系统/幂等性.md) | 分布式 ID + 幂等保证跨分片安全 |
 
 ---
 
-> 📝 **Day 4 学习检查清单**：
+> 📝 **13.04 学习检查清单**：
 > - [ ] 能画出主从复制三步链路（binlog → relay log → SQL apply）
 > - [ ] 能说清异步、半同步、组复制的区别及适用场景
 > - [ ] 能列举主从延迟的 5 个原因和对应解决方案
@@ -459,3 +492,7 @@ cluster.status()
 > - [ ] 能回答分表后 JOIN、分页、分布式 ID、事务四大难题
 > - [ ] 能对比 ShardingSphere-JDBC 和 Proxy 的优劣
 > - [ ] 能描述不停机双写迁移的四个阶段
+
+---
+
+[← 上一篇 · MySQL 锁与并发控制](Day03-锁机制.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · MySQL 慢查询与执行计划 →](Day05-慢查询优化.md)

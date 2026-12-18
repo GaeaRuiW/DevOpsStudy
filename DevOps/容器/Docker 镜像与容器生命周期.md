@@ -1,9 +1,12 @@
-## Docker 镜像分层与 `docker run` 全链路 —— 从 Build 到 Run 的底层真相
+# Docker 镜像与容器生命周期
 
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [05 容器隔离与运行时](../../CATALOG.md#unit-05) · 第 05 课
 
-### 一、Docker 镜像分层（Image Layering）
+> **学习目标**　跟踪从拉取镜像到启动容器进程的完整过程。
 
-#### 1. 一条指令 = 一个层
+## 01 · Docker 镜像分层（Image Layering）
+
+### 一条指令 = 一个层
 
 Dockerfile 中的每条写入型指令（`FROM`、`RUN`、`COPY`、`ADD`）都会生成一个**只读层（Layer）**。
 
@@ -36,7 +39,7 @@ graph BT
     style L5 fill:#e0e0e0,stroke:#666
 ```
 
-#### 2. 内容寻址（Content Addressable Storage）
+### 内容寻址（Content Addressable Storage）
 
 每个层不是按"顺序编号"存储的，而是按**内容的 SHA256 哈希值**寻址。
 
@@ -52,7 +55,7 @@ docker inspect nginx:latest | jq '.[0].RootFS.Layers'
 - **Pull 时按层去重**。如果本地已有某个 digest 的层，直接跳过不下载，这就是为什么第二次 pull 同系列镜像极快。
 - **篡改检测**。任何一个 bit 的改动都会导致 digest 变化，镜像的完整性校验天然内置。
 
-#### 3. 层共享 —— 为什么容器启动是"秒级"
+### 层共享 —— 为什么容器启动是"秒级"
 
 ```mermaid
 graph TB
@@ -79,9 +82,9 @@ graph TB
     IL3 --> RW3
 ```
 
-启动一个容器**不需要复制整个镜像**。只需在共享的只读层之上创建一个极薄的空 upperdir（可写层），通过 [[OverlayFS]] 叠加出 merged 视图即可。这就是"秒级启动"的核心原因——没有数据拷贝。
+启动一个容器**不需要复制整个镜像**。只需在共享的只读层之上创建一个极薄的空 upperdir（可写层），通过 [OverlayFS](../../基础概念/OverlayFS.md) 叠加出 merged 视图即可。这就是"秒级启动"的核心原因——没有数据拷贝。
 
-#### 4. 镜像分层与 OverlayFS 的映射关系
+### 镜像分层与 OverlayFS 的映射关系
 
 | Docker 概念 | OverlayFS 映射 | 说明 |
 |------------|----------------|------|
@@ -102,7 +105,7 @@ docker inspect <container_id> | jq '.[0].GraphDriver.Data'
 # }
 ```
 
-#### 5. 多阶段构建（Multi-stage Build）—— 生产镜像瘦身利器
+### 多阶段构建（Multi-stage Build）—— 生产镜像瘦身利器
 
 **痛点**：编译型语言（Go/Java/C++）的构建环境动辄几百 MB（gcc、maven、node_modules），但运行时根本不需要这些。如果只用一个 Dockerfile 阶段，编译工具会永久留在镜像层里。
 
@@ -123,7 +126,7 @@ CMD ["/app/server"]
 - 一个 Go 服务的镜像可以从 ~800MB 压缩到 ~15MB。
 - AI Infra 场景：训练镜像（含 CUDA toolkit + PyTorch 源码编译）和推理镜像（仅含 runtime + 模型 serving 框架）应该分开构建，避免把几十 GB 的编译环境带进生产。
 
-### 二、`docker run` 全链路 —— 一条命令背后的 7 个阶段
+## 02 · `docker run` 全链路 —— 一条命令背后的 7 个阶段
 
 当你敲下 `docker run -d -p 8080:80 nginx` 时，底层经历了以下完整链路：
 
@@ -168,23 +171,27 @@ sequenceDiagram
     CLI-->>User: 返回 Container ID
 ```
 
-#### 逐阶段详解
+### 逐阶段详解
 
-##### ① 参数解析与镜像准备
+#### ① 参数解析与镜像准备
+
 Docker CLI 解析命令行参数后，通过 Unix Socket（`/var/run/docker.sock`）向 Docker Daemon 发送 REST API 请求。Daemon 首先在本地镜像缓存中按 `image:tag` 查找。如果没有命中，触发 `docker pull`：
 - 向 Registry（如 Docker Hub）请求 **Manifest**（镜像清单），获得各层的 digest 列表。
 - **逐层下载**，每层是一个压缩的 tar 包。已存在的层（digest 匹配）直接跳过。
 - 所有层下载完成后，校验 digest，写入 `/var/lib/docker/overlay2/`。
 
-##### ② 准备 rootfs（与 [[OverlayFS]] 的交汇点）
+#### ② 准备 rootfs（与 [OverlayFS](../../基础概念/OverlayFS.md) 的交汇点）
+
 Daemon 将镜像各层目录作为 `lowerdir`，创建一个空的 `upperdir` 和 `workdir`，调用 `mount -t overlay` 将它们叠合成一个 `merged` 目录。这个 merged 就是容器将看到的根文件系统。
 
-##### ③ 生成 OCI Runtime Bundle
-Daemon 根据镜像的 `config.json`（CMD、ENV、EXPOSE 等元数据）和用户传入的运行参数（`-p`、`-e`、`--memory`、`--cpus` 等），生成符合 OCI Runtime Spec 的 `config.json`。这份配置精确描述了容器需要哪些 [[Namespace]]、[[Cgroup]] 限制多少资源、挂载哪些文件系统。
+#### ③ 生成 OCI Runtime Bundle
 
-##### ④⑤⑥ containerd → shim → runc（与 [[容器运行时]] 的交汇点）
-- Daemon 通过 gRPC 调用 [[containerd]]，请求创建并启动容器。
-- containerd 为该容器 fork 出一个 [[containerd-shim]] 进程。
+Daemon 根据镜像的 `config.json`（CMD、ENV、EXPOSE 等元数据）和用户传入的运行参数（`-p`、`-e`、`--memory`、`--cpus` 等），生成符合 OCI Runtime Spec 的 `config.json`。这份配置精确描述了容器需要哪些 [Namespace](../操作系统/Namespace.md)、[Cgroup](../操作系统/Cgroup.md) 限制多少资源、挂载哪些文件系统。
+
+#### ④⑤⑥ containerd → shim → runc（与 [容器运行时](容器运行时.md) 的交汇点）
+
+- Daemon 通过 gRPC 调用 [containerd](containerd.md)，请求创建并启动容器。
+- containerd 为该容器 fork 出一个 [containerd-shim](containerd-shim.md) 进程。
 - shim 调用 **runc**，runc 执行真正的内核系统调用：
   - `clone()` + 各种 `CLONE_NEW*` 标志创建 Namespace（PID / NET / MNT / UTS / IPC）
   - 将容器进程写入 Cgroup 的对应子目录，施加 CPU / 内存限制
@@ -192,7 +199,8 @@ Daemon 根据镜像的 `config.json`（CMD、ENV、EXPOSE 等元数据）和用�
   - `execve()` 启动容器主进程（如 `nginx: master process`）
 - runc 完成后**自行退出**，shim 接管成为容器的父进程，负责日志收集和状态汇报。
 
-##### ⑦ 网络配置（libnetwork）
+#### ⑦ 网络配置（libnetwork）
+
 容器进程已经跑起来了，但此时容器还是"断网"状态。Docker Daemon 的网络组件 **libnetwork** 接管：
 1. 创建一对 **veth pair**（虚拟网线）。
 2. veth 的一端放入容器的 Network Namespace，配置为 `eth0`，分配 IP（默认从 `172.17.0.0/16` 网段）。
@@ -201,7 +209,7 @@ Daemon 根据镜像的 `config.json`（CMD、ENV、EXPOSE 等元数据）和用�
 
 至此，`docker run` 完成。用户拿到 Container ID，容器已在后台运行。
 
-### 三、镜像 vs 容器 —— 一句话总结关系
+## 03 · 镜像 vs 容器 —— 一句话总结关系
 
 > **镜像是只读的模板（类比"类 Class"），容器是镜像加了一层可写层后的运行实例（类比"对象 Instance"）。**
 
@@ -214,10 +222,14 @@ Daemon 根据镜像的 `config.json`（CMD、ENV、EXPOSE 等元数据）和用�
 | **存储位置** | `/var/lib/docker/overlay2/` 的 diff 目录 | 同路径，但多了 upperdir 和 merged |
 | **数量关系** | 一个镜像可以启动无数个容器 | 每个容器对应一个独立的可写层 |
 
-### 四、AI Infra 视角
+## 04 · AI Infra 视角
 
 1. **训练镜像 vs 推理镜像分离**：训练镜像包含 CUDA Toolkit、PyTorch 源码编译产物、数据预处理工具，体积动辄 20~50 GB。通过多阶段构建，推理镜像只保留 runtime 和 model serving 框架（如 vLLM/Triton），可压缩到 3~5 GB，大幅缩短 Pod 冷启动时间。
-2. **镜像预热（Image Pre-pull）**：在 GPU 节点上提前通过 [[DaemonSet]] 拉取大体积训练/推理镜像，避免 Pod 调度后卡在 ImagePullBackOff 长达数分钟。
+2. **镜像预热（Image Pre-pull）**：在 GPU 节点上提前通过 [DaemonSet](../kubernetes/DaemonSet.md) 拉取大体积训练/推理镜像，避免 Pod 调度后卡在 ImagePullBackOff 长达数分钟。
 3. **镜像层缓存优化 CI/CD**：Dockerfile 中将变化频率低的指令放在前面（`FROM`、`RUN apt-get`），变化频率高的放在后面（`COPY . /app`）。这样 CI 构建时可以最大程度命中层缓存，将构建时间从分钟级压缩到秒级。
 
-> **延伸阅读**：CI 中的构建加速与质量门禁见 [[DAG流水线与质量门禁]]，镜像安全扫描与签名验证见 [[DevSecOps供应链安全]]。
+> **延伸阅读**：CI 中的构建加速与质量门禁见 [DAG流水线与质量门禁](../CICD/DAG流水线与质量门禁.md)，镜像安全扫描与签名验证见 [DevSecOps供应链安全](../CICD/DevSecOps供应链安全.md)。
+
+---
+
+[← 上一篇 · OverlayFS 与镜像分层](../../基础概念/OverlayFS.md) · [本单元目录](../../CATALOG.md#unit-05) · [下一篇 · 容器运行时与 OCI 规范 →](容器运行时.md)

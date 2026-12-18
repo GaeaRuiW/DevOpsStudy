@@ -1,12 +1,28 @@
-## GPU 架构与计算原理 —— 为什么推理需要 GPU，显存层级与带宽瓶颈
+# GPU 计算单元与显存带宽
 
-> **关键词**：SM / CUDA Core / Tensor Core / HBM / L2 Cache / Shared Memory / Compute-bound / Memory-bound / Arithmetic Intensity
-> **前置知识**：[[Day01-深度学习与神经网络基础]]、[[Day03-LLM推理全链路]]
-> **和部署的关系**：不理解 GPU 硬件就不知道推理的瓶颈在哪里，参数调优就变成瞎试
+[首页](../README.md) / [课程目录](../CATALOG.md) / [20 大模型推理原理](../CATALOG.md#unit-20) · 第 04 课
 
----
+> **学习目标**　为什么有时算力没有用满，生成速度仍然上不去？
 
-### 一、为什么推理工程师需要理解 GPU 架构
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 为什么推理工程师需要理解 GPU 架构](#s01)
+- [02 · GPU vs CPU：为什么 GPU 快 300 倍](#s02)
+- [03 · GPU 硬件架构（以 NVIDIA 为主）](#s03)
+- [04 · GPU 显存层级：速度与容量的金字塔](#s04)
+- [05 · Compute-bound vs Memory-bound（核心中的核心）](#s05)
+- [06 · Tensor Core：矩阵乘法的专用硬件](#s06)
+- [07 · NVLink 与多卡通信](#s07)
+- [08 · nvidia-smi 指标解读](#s08)
+- [09 · 和推理部署的连接](#s09)
+- [10 · 本章小结](#s10)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么推理工程师需要理解 GPU 架构
 
 你不需要写 CUDA 代码。推理引擎（vLLM、SGLang、TensorRT-LLM）已经帮你封装好了。但你必须理解 GPU 硬件的基本原理，否则遇到以下场景你会完全没有方向：
 
@@ -19,13 +35,15 @@
 **场景 3**：用了 tensor_parallel_size=2 把模型拆到两张卡上，但速度只快了 20% 而不是 100%。
 - 你需要知道：两张卡之间的通信走的是 PCIe 还是 NVLink，带宽差 10 倍以上。通信开销可能把并行收益吃掉了。
 
-**类比**：你作为 K8s 工程师，不需要会写 Linux 内核代码，但你必须理解 [[Cgroup]]、namespace、[[Scheduler打分机制|调度器打分机制]]。同理，推理工程师不需要写 GPU kernel，但必须理解 SM、显存层级、compute-bound vs memory-bound。
+**类比**：你作为 K8s 工程师，不需要会写 Linux 内核代码，但你必须理解 [Cgroup](../DevOps/操作系统/Cgroup.md)、namespace、[调度器打分机制](../DevOps/kubernetes/Scheduler打分机制.md)。同理，推理工程师不需要写 GPU kernel，但必须理解 SM、显存层级、compute-bound vs memory-bound。
 
 ---
 
-### 二、GPU vs CPU：为什么 GPU 快 300 倍
+<a id="s02"></a>
 
-Day01 给了结论：A100 的 FP16 算力是 CPU 的 300 倍以上。这一节解释为什么。
+## 02 · GPU vs CPU：为什么 GPU 快 300 倍
+
+20.01 给了结论：A100 的 FP16 算力是 CPU 的 300 倍以上。这一节解释为什么。
 
 **两种设计哲学**：
 
@@ -60,7 +78,7 @@ GPU = 3000 个流水线工人
 
 **为什么矩阵乘法天然适合 GPU**：
 
-回顾 Day01：推理 = 矩阵乘法。矩阵 C = A x B 中，C 的每个元素的计算互不依赖：
+回顾 20.01：推理 = 矩阵乘法。矩阵 C = A x B 中，C 的每个元素的计算互不依赖：
 
 ```
 C[0][0] = A第0行 · B第0列    ← 可以同时算
@@ -80,7 +98,9 @@ GPU 采用 SIMT（Single Instruction, Multiple Threads）模式——一条指�
 
 ---
 
-### 三、GPU 硬件架构（以 NVIDIA 为主）
+<a id="s03"></a>
+
+## 03 · GPU 硬件架构（以 NVIDIA 为主）
 
 理解 GPU 的层级结构，才能理解"SM 利用率""共享内存""warp 调度"这些概念。
 
@@ -155,7 +175,9 @@ GPC 和 TPC 是中间的组织层级，作为部署工程师你只需要关注�
 
 ---
 
-### 四、GPU 显存层级：速度与容量的金字塔
+<a id="s04"></a>
+
+## 04 · GPU 显存层级：速度与容量的金字塔
 
 和 Linux 的内存层级一模一样的思路：越快的存储越贵、容量越小，越慢的存储越便宜、容量越大。
 
@@ -203,7 +225,9 @@ GPU 的计算速度快到"无聊"的程度。A100 每秒可以做 312 万亿次 
 
 ---
 
-### 五、Compute-bound vs Memory-bound（核心中的核心）
+<a id="s05"></a>
+
+## 05 · Compute-bound vs Memory-bound（核心中的核心）
 
 这是整篇笔记最重要的概念。搞不清这个，后面学量化、batching、多卡并行全是知其然不知其所以然。
 
@@ -328,11 +352,13 @@ Decode 阶段每一步只生成 1 个 token。每步必须读取所有模型权�
 | 量化到 INT4 | 更有用 | 权重从 14 GB 减到 3.5 GB，搬运时间降到四分之一 |
 | 增大 batch size | 有用 | 权重搬一次，算多个请求的 token，分摊搬运成本 |
 
-**这就是 Day05（量化）和 Day08（batching）的核心动机**：不是为了省钱，而是因为 decode 阶段是 memory-bound，减少数据搬运量或增加每次搬运的计算复用率，才能真正提速。
+**这就是 20.05（量化）和 20.08（batching）的核心动机**：不是为了省钱，而是因为 decode 阶段是 memory-bound，减少数据搬运量或增加每次搬运的计算复用率，才能真正提速。
 
 ---
 
-### 六、Tensor Core：矩阵乘法的专用硬件
+<a id="s06"></a>
+
+## 06 · Tensor Core：矩阵乘法的专用硬件
 
 CUDA Core 和 Tensor Core 的区别，是理解 GPU 规格表里为什么有两套 TFLOPS 数值的关键。
 
@@ -401,9 +427,11 @@ LLM 推理引擎在做 Attention 和 FFN 层的矩阵乘法时，全部使用 Te
 
 ---
 
-### 七、NVLink 与多卡通信
+<a id="s07"></a>
 
-Day01 提到：70B 模型 FP16 需要 140 GB 显存，单卡放不下。必须拆分到多张 GPU 上（tensor parallel）。多卡推理的性能瓶颈往往不在计算，而在 GPU 之间的通信。
+## 07 · NVLink 与多卡通信
+
+20.01 提到：70B 模型 FP16 需要 140 GB 显存，单卡放不下。必须拆分到多张 GPU 上（tensor parallel）。多卡推理的性能瓶颈往往不在计算，而在 GPU 之间的通信。
 
 **通信方式对比**：
 
@@ -484,13 +512,15 @@ GPU3    NV12  NV12  NV12   X
 - 设 `tensor_parallel_size` 时，先用 `nvidia-smi topo -m` 看拓扑
 - 卡间有 NVLink：放心用大 TP
 - 卡间只有 PCIe：尽量减少 TP，考虑量化来降低单卡显存需求
-- 跨机器的卡间通信更慢（走 InfiniBand/[[RDMA与RoCEv2|RoCE]]），一般用 Pipeline Parallel 而不是 Tensor Parallel
+- 跨机器的卡间通信更慢（走 InfiniBand/[RoCE](../DevOps/网络/RDMA与RoCEv2.md)），一般用 Pipeline Parallel 而不是 Tensor Parallel
 
 ---
 
-### 八、nvidia-smi 指标解读
+<a id="s08"></a>
 
-作为部署工程师，`nvidia-smi` 是你每天都要看的工具（更全面的 GPU 监控参见 [[DCGM与GPU可观测]]）。但很多指标容易误读。
+## 08 · nvidia-smi 指标解读
+
+作为部署工程师，`nvidia-smi` 是你每天都要看的工具（更全面的 GPU 监控参见 [DCGM与GPU可观测](../DevOps/可观测性/DCGM与GPU可观测.md)）。但很多指标容易误读。
 
 **典型 nvidia-smi 输出**：
 
@@ -557,7 +587,9 @@ nvidia-smi -q -d CLOCK
 
 ---
 
-### 九、和推理部署的连接
+<a id="s09"></a>
+
+## 09 · 和推理部署的连接
 
 把这一章学到的硬件知识，直接映射到部署决策上。
 
@@ -623,7 +655,9 @@ nvidia-smi -q -d CLOCK
 
 ---
 
-### 十、本章小结
+<a id="s10"></a>
+
+## 10 · 本章小结
 
 **一句话总结**：LLM 推理的 decode 阶段是 memory-bandwidth-bound，不是 compute-bound。GPU 大部分时间在等数据从显存搬到计算单元，而不是在算。理解这一点，才能做对硬件选型、量化决策和参数调优。
 
@@ -648,4 +682,6 @@ nvidia-smi -q -d CLOCK
 - 多卡通信：NVLink 比 PCIe 快近 10 倍，直接影响 TP 效果
 - GPU-Util 低不一定是浪费，可能是 memory-bound 的正常表现
 
-**下一天预告**：今天你理解了 GPU 计算的核心瓶颈在显存带宽。解决 decode memory-bound 问题的关键手段之一就是**量化**——用更少的位数表示权重，减少搬运量。明天学习 **精度与量化（FP16/BF16/INT8/FP8/INT4）**，理解不同精度的原理、精度损失的代价，以及如何在部署中选择合适的量化策略。
+---
+
+[← 上一篇 · 从分词到流式生成](Day03-LLM推理全链路.md) · [本单元目录](../CATALOG.md#unit-20) · [下一篇 · 模型精度与量化取舍 →](Day05-模型精度与量化.md)

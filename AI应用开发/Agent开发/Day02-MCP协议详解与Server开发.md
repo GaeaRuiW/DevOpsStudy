@@ -1,19 +1,34 @@
-## Day 02 — MCP 协议详解与 Server 开发
+# MCP 协议与服务端开发
 
-> **关键词**: MCP, Model Context Protocol, JSON-RPC, Tool Server, stdio, SSE
->
-> **前置知识**: Day01 Function Calling 概念, Python 基础, 客户端-服务器架构
->
-> **学习目标**: 理解 MCP 协议设计动机与架构; 掌握三大核心能力; 能独立开发 MCP Server
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [24 Agent 工具与协作](../../CATALOG.md#unit-24) · 第 02 课
 
----
+> **学习目标**　如何向客户端暴露工具、资源和提示模板？
 
-### 1. MCP 是什么?
+<details>
+<summary>本篇目录 · 11 节</summary>
+
+- [01 · MCP 是什么?](#s01)
+- [02 · MCP 架构](#s02)
+- [03 · 三大核心能力: Resources, Tools, Prompts](#s03)
+- [04 · Client 端特性](#s04)
+- [05 · Transport 传输层](#s05)
+- [06 · JSON-RPC 2.0 协议格式](#s06)
+- [07 · 能力协商机制 (Capability Negotiation)](#s07)
+- [08 · 完整 MCP Server 开发实战](#s08)
+- [09 · Claude Desktop 配置](#s09)
+- [10 · MCP 生态全景](#s10)
+- [11 · MCP vs Function Calling 对比](#s11)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · MCP 是什么?
 
 > **一句话定义**: MCP (Model Context Protocol) 是 Anthropic 于 2024 年 11 月
 > 发布的 **开放协议**, 用于标准化 LLM 应用与外部数据源/工具之间的通信。
 
-#### 1.1 为什么需要 MCP?
+### 为什么需要 MCP?
 
 在没有 MCP 之前, 每个 AI 应用要对接每个外部服务, 都需要写 **独立的集成代码**:
 
@@ -60,7 +75,7 @@
 
 > **核心价值**: 把 **M×N** 的集成问题降低为 **M+N**。
 
-#### 1.2 USB-C 类比
+### USB-C 类比
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -86,9 +101,11 @@
 
 ---
 
-### 2. MCP 架构
+<a id="s02"></a>
 
-#### 2.1 三层架构: Host / Client / Server
+## 02 · MCP 架构
+
+### 三层架构: Host / Client / Server
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -131,9 +148,11 @@
 
 ---
 
-### 3. 三大核心能力: Resources, Tools, Prompts
+<a id="s03"></a>
 
-#### 3.1 Resources (资源 — 数据提供)
+## 03 · 三大核心能力: Resources, Tools, Prompts
+
+### Resources (资源 — 数据提供)
 
 > Resources 是 Server 向 Client **暴露数据** 的方式,
 > 类似 REST API 中的 GET 请求。
@@ -183,10 +202,10 @@ async def read_resource(uri: str):
     raise ValueError(f"未知资源: {uri}")
 ```
 
-#### 3.2 Tools (工具 — 操作执行)
+### Tools (工具 — 操作执行)
 
 > Tools 是 Server 暴露给 **LLM** 调用的可执行功能,
-> 类似于 Day01 学的 Function Calling, 但通过 MCP 协议标准化。
+> 类似于 24.01 学的 Function Calling, 但通过 MCP 协议标准化。
 
 ```
 ┌─────────────────────────────────────────┐
@@ -272,7 +291,7 @@ async def call_tool(name: str, arguments: dict):
 > `readOnly: true` 表示工具只读（可安全自动执行），`destructive: true` 表示工具有破坏性（需用户确认）。
 > Client 可根据标注实现不同的审批策略。
 
-#### 3.3 Prompts (提示模板)
+### Prompts (提示模板)
 
 > Prompts 是 Server 提供的 **可复用提示词模板**,
 > 用户可以选择使用, 类似于预定义的工作流模板。
@@ -317,7 +336,7 @@ async def get_prompt(name: str, arguments: dict):
         ]
 ```
 
-#### 3.4 三大能力总结对比
+### 三大能力总结对比
 
 ```
 ┌────────────────────────────────────────────────────────────┐
@@ -339,9 +358,11 @@ async def get_prompt(name: str, arguments: dict):
 
 ---
 
-### 4. Client 端特性
+<a id="s04"></a>
 
-#### 4.1 Sampling (采样请求)
+## 04 · Client 端特性
+
+### Sampling (采样请求)
 
 > Server 可以 **反向** 请求 Client 的 LLM 进行推理。
 > 这是 MCP 的独特设计, 使 Server 不需要自己集成 LLM。
@@ -356,7 +377,7 @@ Sampling:   Server ──(请帮我调LLM)──> Client ──(调LLM)──> �
   - 嵌套 Agent 模式
 ```
 
-#### 4.2 Roots (根目录)
+### Roots (根目录)
 
 > Client 告知 Server 可以访问的文件系统范围, 相当于权限边界。
 
@@ -369,7 +390,7 @@ roots = [
 # Server 只能访问这些目录下的文件
 ```
 
-#### 4.3 Elicitation (信息引出)
+### Elicitation (信息引出)
 
 > Server 在执行过程中, 可以向用户 **请求补充信息**。
 
@@ -382,9 +403,11 @@ Server: (继续执行删除)
 
 ---
 
-### 5. Transport 传输层
+<a id="s05"></a>
 
-#### 5.1 两种传输方式对比
+## 05 · Transport 传输层
+
+### 两种传输方式对比
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -408,7 +431,7 @@ Server: (继续执行删除)
 └──────────────────────────────────────────────────────────┘
 ```
 
-#### 5.2 stdio 模式通信流程
+### stdio 模式通信流程
 
 ```
 Host 进程
@@ -427,7 +450,7 @@ Host 进程
   └── 通过 stdin/stdout 双向通信
 ```
 
-#### 5.3 HTTP + SSE 模式通信流程
+### HTTP + SSE 模式通信流程
 
 ```
 Client                                          Server
@@ -444,7 +467,7 @@ Client                                          Server
   │                                                │
 ```
 
-#### 5.4 Streamable HTTP（2025-03-26 新增，替代 HTTP+SSE）
+### Streamable HTTP（2025-03-26 新增，替代 HTTP+SSE）
 
 > **重要**: 从 MCP 协议版本 `2025-03-26` 起，Streamable HTTP **取代** HTTP+SSE 成为推荐的远程传输方式。
 > HTTP+SSE 已被标记为**废弃 (deprecated)**。
@@ -510,11 +533,13 @@ async def sse_stream():
 
 ---
 
-### 6. JSON-RPC 2.0 协议格式
+<a id="s06"></a>
+
+## 06 · JSON-RPC 2.0 协议格式
 
 > MCP 基于 **JSON-RPC 2.0** 协议通信。所有消息都是 JSON 格式。
 
-#### 6.1 三种消息类型
+### 三种消息类型
 
 ```python
 # ---- 1. Request (请求) ----
@@ -565,7 +590,7 @@ async def sse_stream():
 }
 ```
 
-#### 6.2 JSON-RPC 消息类型对比
+### JSON-RPC 消息类型对比
 
 | 类型 | 有 id | 期待回复 | 用途 |
 |------|-------|----------|------|
@@ -575,7 +600,9 @@ async def sse_stream():
 
 ---
 
-### 7. 能力协商机制 (Capability Negotiation)
+<a id="s07"></a>
+
+## 07 · 能力协商机制 (Capability Negotiation)
 
 > Client 和 Server 在建立连接时, 会通过 `initialize` 握手交换各自支持的能力。
 
@@ -622,7 +649,7 @@ Client                                         Server
 > - 双方只使用 **对方声明支持** 的能力
 > - 版本不兼容时, 可以优雅降级或拒绝连接
 
-#### 7.2 MCP 协议版本演进
+### MCP 协议版本演进
 
 ```
 MCP 版本时间线:
@@ -654,7 +681,7 @@ MCP 版本时间线:
 > **开发者注意**: 用最新版本的 SDK 会自动处理版本协商。
 > 但如果手写 Client/Server，需要在 `initialize` 请求中正确设置 `protocolVersion`。
 
-#### 7.3 OAuth 2.1 远程认证 (2025-03-26+)
+### OAuth 2.1 远程认证 (2025-03-26+)
 
 ```
 MCP OAuth 2.1 认证流程:
@@ -689,7 +716,9 @@ Client                    MCP Server             Auth Server
 
 ---
 
-### 8. 完整 MCP Server 开发实战
+<a id="s08"></a>
+
+## 08 · 完整 MCP Server 开发实战
 
 ```python
 """
@@ -979,9 +1008,11 @@ if __name__ == "__main__":
 
 ---
 
-### 9. Claude Desktop 配置
+<a id="s09"></a>
 
-#### 9.1 配置文件路径
+## 09 · Claude Desktop 配置
+
+### 配置文件路径
 
 ```
 macOS:   ~/Library/Application Support/Claude/claude_desktop_config.json
@@ -989,7 +1020,7 @@ Windows: %APPDATA%\Claude\claude_desktop_config.json
 Linux:   ~/.config/Claude/claude_desktop_config.json
 ```
 
-#### 9.2 配置示例
+### 配置示例
 
 ```json
 {
@@ -1026,7 +1057,7 @@ Linux:   ~/.config/Claude/claude_desktop_config.json
 > - `env`: 环境变量 (敏感信息如 API Key)
 > - Claude Desktop 会为每个 Server 自动创建一个 MCP Client
 
-#### 9.3 调试技巧
+### 调试技巧
 
 ```bash
 # 1. 手动测试 Server 是否能启动
@@ -1046,7 +1077,9 @@ mcp dev db_server.py
 
 ---
 
-### 10. MCP 生态全景
+<a id="s10"></a>
+
+## 10 · MCP 生态全景
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -1081,7 +1114,9 @@ mcp dev db_server.py
 
 ---
 
-### 11. MCP vs Function Calling 对比
+<a id="s11"></a>
+
+## 11 · MCP vs Function Calling 对比
 
 | 维度 | Function Calling | MCP |
 |------|-----------------|-----|
@@ -1110,3 +1145,7 @@ MCP:
   └──────────┘                └────────────┘
   工具实现解耦, 任何 Host 都能用
 ```
+
+---
+
+[← 上一篇 · Agent 与函数调用](Day01-Agent基础与Function-Calling.md) · [本单元目录](../../CATALOG.md#unit-24) · [下一篇 · LangGraph 状态与工作流 →](Day03-LangGraph核心概念与开发实战.md)

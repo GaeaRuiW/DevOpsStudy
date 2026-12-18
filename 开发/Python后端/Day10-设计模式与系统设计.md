@@ -1,9 +1,32 @@
-## 设计模式与系统设计 —— Python 设计模式 / Celery / 微服务 / 性能调优
-> **关联主题**：[[Day02-高级OOP与元编程]] · [[Day04-并发编程]] · [[Day05-Web框架深度]] · [[Day07-API设计与认证鉴权]] · [[Day09-部署与运维]] · 系统设计 · [[百万并发秒杀系统]]
+# Python 设计模式与异步任务
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 10 课
+
+> **学习目标**　哪些工作应当从请求处理流程迁移到后台任务队列？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · Python 设计模式](#s02)
+- [03 · SOLID 原则在 Python 中的体现](#s03)
+- [04 · Celery 分布式任务队列](#s04)
+- [05 · 微服务架构](#s05)
+- [06 · 限流与熔断](#s06)
+- [07 · 性能调优](#s07)
+- [08 · 缓存设计](#s08)
+- [09 · 系统设计实战](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　[Python 装饰器、描述符与元类](Day02-高级OOP与元编程.md) · [Python 线程、进程与 asyncio](Day04-并发编程.md) · [FastAPI、Django 与 Flask](Day05-Web框架深度.md) · [REST API、认证与授权](Day07-API设计与认证鉴权.md) · [Python Web 服务部署与运维](Day09-部署与运维.md) · 系统设计 · [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -37,9 +60,11 @@ graph TB
 
 ---
 
-### 一、Python 设计模式
+<a id="s02"></a>
 
-#### 1. 单例模式
+## 02 · Python 设计模式
+
+### 单例模式
 
 ```python
 # ---- 方式一：模块级别（Python 模块天然单例，推荐） ----
@@ -102,8 +127,7 @@ class ThreadSafeSingleton:
         return cls._instance
 ```
 
-
-#### 2. 工厂模式
+### 工厂模式
 
 ```python
 from abc import ABC, abstractmethod
@@ -132,7 +156,7 @@ def get_processor(method: str) -> PaymentProcessor:
     return PAYMENT_FACTORY[method]()
 ```
 
-#### 3. 策略模式
+### 策略模式
 
 ```python
 from typing import Callable
@@ -154,8 +178,7 @@ class Order:
 Order(100, percent_discount(0.2)).total()  # 80.0
 ```
 
-
-#### 4. 观察者模式
+### 观察者模式
 
 ```python
 from collections import defaultdict
@@ -177,7 +200,7 @@ bus.publish("user_created", user_id=42)
 
 > **关联 Django**：`post_save.connect(handler, sender=User)` 就是观察者模式。
 
-#### 5. 装饰器模式 vs Python 装饰器
+### 装饰器模式 vs Python 装饰器
 
 | 维度 | GoF 装饰器模式 | Python `@decorator` |
 |------|---------------|---------------------|
@@ -185,7 +208,7 @@ bus.publish("user_created", user_id=42)
 | **实现** | 包装类持有被装饰对象引用 | 闭包或类 `__call__` |
 | **典型** | Java I/O Stream | `@login_required`、`@cache` |
 
-#### 6. 代理模式
+### 代理模式
 
 ```python
 class LazyProxy:
@@ -202,7 +225,7 @@ proxy = LazyProxy()   # 瞬间完成
 print(proxy.data)     # 首次访问才加载
 ```
 
-#### 7. 设计模式速查表
+### 设计模式速查表
 
 | 模式 | 意图 | Python 实现 | 框架示例 |
 |------|------|------------|---------|
@@ -216,7 +239,9 @@ print(proxy.data)     # 首次访问才加载
 
 ---
 
-### 二、SOLID 原则在 Python 中的体现
+<a id="s03"></a>
+
+## 03 · SOLID 原则在 Python 中的体现
 
 | 原则 | 含义 | Python 体现 |
 |------|------|------------|
@@ -244,9 +269,11 @@ def read_user(uid: int, repo: UserRepository = Depends(get_repo)):
 
 ---
 
-### 三、Celery 分布式任务队列
+<a id="s04"></a>
 
-#### 1. 架构
+## 04 · Celery 分布式任务队列
+
+### 架构
 
 ```mermaid
 graph LR
@@ -264,7 +291,7 @@ graph LR
     style FL fill:#9b59b6,stroke:#8e44ad,color:#fff
 ```
 
-#### 2. 配置与 Task 定义
+### 配置与 Task 定义
 
 ```python
 # ---- celery_app.py ----
@@ -307,7 +334,7 @@ def sync_to_warehouse(order_id: int):
     call_warehouse_api(order_id)
 ```
 
-#### 3. 调用方式
+### 调用方式
 
 ```python
 send_notification.delay(user_id=42, message="Hello")           # 简便
@@ -320,7 +347,7 @@ result.status   # PENDING → STARTED → SUCCESS / FAILURE
 result.get(timeout=10)  # 阻塞等待（生产慎用）
 ```
 
-#### 4. 幂等性保证
+### 幂等性保证
 
 ```python
 @app.task(bind=True)
@@ -337,7 +364,7 @@ def process_payment(self, order_id: int, amount: float):
         raise
 ```
 
-#### 5. 工作流编排
+### 工作流编排
 
 ```python
 from celery import chain, group, chord
@@ -354,7 +381,7 @@ chord([analyze_region.s(r) for r in regions], aggregate_results.s()).apply_async
 
 > **chain vs chord**：chain 串行管道；chord = 并行 + 收尾回调（需要 Result Backend）。
 
-#### 6. 监控
+### 监控
 
 | 工具 | 特点 | 命令 |
 |------|------|------|
@@ -363,9 +390,11 @@ chord([analyze_region.s(r) for r in regions], aggregate_results.s()).apply_async
 
 ---
 
-### 四、微服务架构
+<a id="s05"></a>
 
-#### 1. 单体 vs 微服务
+## 05 · 微服务架构
+
+### 单体 vs 微服务
 
 | 维度 | 单体 | 微服务 |
 |------|------|--------|
@@ -375,8 +404,7 @@ chord([analyze_region.s(r) for r in regions], aggregate_results.s()).apply_async
 | **复杂度** | 代码复杂 | 运维复杂（网络 / 分布式事务） |
 | **适用** | 创业初期 / MVP | 业务成熟、团队壮大 |
 
-
-#### 2. 服务间通信
+### 服务间通信
 
 | 方式 | 适用场景 | 优势 | 劣势 |
 |------|---------|------|------|
@@ -384,7 +412,7 @@ chord([analyze_region.s(r) for r in regions], aggregate_results.s()).apply_async
 | **gRPC** | 内部服务间调用 | 强类型、高性能、流式 | 浏览器差、调试难 |
 | **消息队列** | 解耦、削峰 | 高吞吐、松耦合 | 排查复杂 |
 
-#### 3. 分布式事务
+### 分布式事务
 
 | 方案 | 原理 | 一致性 | 复杂度 |
 |------|------|--------|--------|
@@ -396,9 +424,11 @@ chord([analyze_region.s(r) for r in regions], aggregate_results.s()).apply_async
 
 ---
 
-### 五、限流与熔断
+<a id="s06"></a>
 
-#### 1. 限流算法
+## 06 · 限流与熔断
+
+### 限流算法
 
 ```python
 # ---- 令牌桶（Token Bucket）—— 允许突发流量 ----
@@ -444,7 +474,7 @@ def is_allowed(user_id: str, window: int = 60, limit: int = 100) -> bool:
 | **漏桶** | 恒速处理 | 不允许 | 匀速场景 |
 | **固定窗口** | 时间段计数 | 临界突发 | 简单限流 |
 
-#### 2. 熔断器（Circuit Breaker）
+### 熔断器（Circuit Breaker）
 
 三状态：**Closed**（正常放行）→ 连续失败达阈值 → **Open**（快速失败）→ 超时后 → **Half-Open**（试探放行）→ 成功恢复 → Closed。
 
@@ -474,7 +504,7 @@ class CircuitBreaker:
 # 生产环境推荐 pybreaker 库，自带线程安全 + 监听回调
 ```
 
-#### 3. 重试：指数退避 + jitter
+### 重试：指数退避 + jitter
 
 ```python
 def retry_with_backoff(max_retries=3, base=1.0, cap=60.0):
@@ -492,9 +522,11 @@ def retry_with_backoff(max_retries=3, base=1.0, cap=60.0):
 
 ---
 
-### 六、性能调优
+<a id="s07"></a>
 
-#### 1. 定位瓶颈工具
+## 07 · 性能调优
+
+### 定位瓶颈工具
 
 ```python
 # ---- cProfile：函数级 CPU profiling ----
@@ -527,7 +559,7 @@ py-spy record -o flame.svg --pid 12345 --duration 30  # 火焰图
 | **memory_profiler** | 内存（行级） | 高 | 内存泄漏 |
 | **tracemalloc** | 内存（分配） | 低 | 快速排查 |
 
-#### 2. 常见优化手段（优先级从高到低）
+### 常见优化手段（优先级从高到低）
 
 | 优先级 | 手段 | 示例 |
 |:------:|------|------|
@@ -540,9 +572,11 @@ py-spy record -o flame.svg --pid 12345 --duration 30  # 火焰图
 
 ---
 
-### 七、缓存设计
+<a id="s08"></a>
 
-#### 1. 缓存策略对比
+## 08 · 缓存设计
+
+### 缓存策略对比
 
 | 策略 | 读 | 写 | 一致性 | 适用 |
 |------|----|----|:------:|------|
@@ -551,7 +585,7 @@ py-spy record -o flame.svg --pid 12345 --duration 30  # 火焰图
 | **Write-Through** | - | 同时写缓存和 DB | 强 | 一致性要求高 |
 | **Write-Behind** | - | 先写缓存，异步批量写 DB | 弱 | 写密集型 |
 
-#### 2. 缓存三大问题
+### 缓存三大问题
 
 | 问题 | 描述 | 解决 |
 |------|------|------|
@@ -582,9 +616,11 @@ def get_product(pid: int) -> dict | None:
 
 ---
 
-### 八、系统设计实战
+<a id="s09"></a>
 
-#### 1. 设计短链系统
+## 09 · 系统设计实战
+
+### 设计短链系统
 
 ```python
 import hashlib, string
@@ -602,7 +638,7 @@ def short_code(url: str) -> str:
 # 存储：Redis（读缓存）+ MySQL（持久化），302 重定向，异步统计
 ```
 
-#### 2. 设计限流器 API
+### 设计限流器 API
 
 ```python
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -615,32 +651,38 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
 ---
 
-### 十一、知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 ```
 设计模式与系统设计
 ├── 设计模式 ──────────────────────────────────────────────
-│   ├── 创建型：单例（4 种 + DCL）/ 工厂（dict mapping）     → [[Day02-高级OOP与元编程]]
-│   ├── 行为型：策略（函数式）/ 观察者（EventBus）           → [[Day05-Web框架深度]]
+│   ├── 创建型：单例（4 种 + DCL）/ 工厂（dict mapping）     → 高级OOP与元编程
+│   ├── 行为型：策略（函数式）/ 观察者（EventBus）           → Web框架深度
 │   ├── 结构型：装饰器模式 vs @decorator / 代理
 │   └── SOLID：SRP / OCP / LSP / ISP / DIP
 ├── Celery ────────────────────────────────────────────────
 │   ├── 可靠性：acks_late / reject_on_lost / prefetch=1
-│   ├── 工作流：chain / group / chord                      → [[Day04-并发编程]]
-│   └── 监控：Flower / Prometheus                          → [[Day09-部署与运维]]
+│   ├── 工作流：chain / group / chord                      → 并发编程
+│   └── 监控：Flower / Prometheus                          → 部署与运维
 ├── 微服务 ────────────────────────────────────────────────
-│   ├── 通信：REST / gRPC / 消息队列                       → [[Day07-API设计与认证鉴权]]
-│   └── 分布式事务：Saga / TCC / 最终一致                   → [[Day06-ORM与数据库交互]]
+│   ├── 通信：REST / gRPC / 消息队列                       → API设计与认证鉴权
+│   └── 分布式事务：Saga / TCC / 最终一致                   → ORM与数据库交互
 ├── 限流熔断 ──────────────────────────────────────────────
 │   ├── 令牌桶 / 滑动窗口（Redis + Lua）
 │   └── 熔断器：Closed → Open → Half-Open
 ├── 性能调优 ──────────────────────────────────────────────
-│   ├── Profiling：cProfile / py-spy / tracemalloc         → [[Day04-并发编程]]
-│   └── 优化：缓存 > 批量化 > 异步化 > C 扩展              → [[Day01-Python语言内核]]
-├── 缓存设计：Cache-Aside / 穿透 / 击穿 / 雪崩             → [[百万并发秒杀系统]]
+│   ├── Profiling：cProfile / py-spy / tracemalloc         → 并发编程
+│   └── 优化：缓存 > 批量化 > 异步化 > C 扩展              → Python语言内核
+├── 缓存设计：Cache-Aside / 穿透 / 击穿 / 雪崩             → 百万并发秒杀系统
 └── 系统设计：短链系统 / 限流器 API                         → 系统设计
 ```
 
 ---
 
 > **复习路径**：设计模式（代码可维护性）→ SOLID（设计原则）→ Celery（异步任务）→ 微服务（架构演进）→ 限流熔断（稳定性）→ 性能调优（生产实战）→ 系统设计（综合能力）。
+
+---
+
+[← 上一篇 · Python Web 服务部署与运维](Day09-部署与运维.md) · [本单元目录](../../CATALOG.md#unit-19) · [选择下一条路线 →](../../README.md)

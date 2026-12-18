@@ -1,8 +1,27 @@
-# Day 07 - 上下文工程与Agent生产部署
+# 上下文管理与 Agent 部署
 
-## 一、从 Prompt Engineering 到 Context Engineering
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [24 Agent 工具与协作](../../CATALOG.md#unit-24) · 第 07 课
 
-### 1.1 演进路径
+> **学习目标**　上下文预算有限时，如何决定保留、压缩或检索哪些信息？
+
+<details>
+<summary>本篇目录 · 7 节</summary>
+
+- [01 · 从 Prompt Engineering 到 Context Engineering](#s01)
+- [02 · 六大核心技术](#s02)
+- [03 · RSIE-P 质量评估框架](#s03)
+- [04 · 生产最佳实践](#s04)
+- [05 · Agent 工程成熟度金字塔](#s05)
+- [06 · 生产部署架构](#s06)
+- [07 · 动手练习](#s07)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 从 Prompt Engineering 到 Context Engineering
+
+### 演进路径
 
 > **三个时代的演进**: 从"写好提示词"到"工程化管理上下文"再到"理解用户意图"。
 
@@ -17,7 +36,7 @@
   → 关注: 准确理解和满足用户真实意图 | 粒度: 用户目标级 | 核心: 意图识别、自主规划
 ```
 
-### 1.2 Karpathy 的定义
+### Karpathy 的定义
 
 > **Andrej Karpathy**: "Context Engineering is the art and science of filling the context window with just the right information for the next step."
 >
@@ -32,9 +51,11 @@
 
 ---
 
-## 二、六大核心技术
+<a id="s02"></a>
 
-### 2.1 写入时索引（Write-time Indexing）
+## 02 · 六大核心技术
+
+### 写入时索引（Write-time Indexing）
 
 > 数据写入时就做好索引和预处理，而非查询时临时处理。
 
@@ -62,7 +83,7 @@ class WriteTimeIndexer:
         return self.vectorstore.similarity_search(query, k=top_k)
 ```
 
-### 2.2 读取时检索（Read-time Retrieval）
+### 读取时检索（Read-time Retrieval）
 
 > LLM 需要信息时，实时检索最相关的内容。
 
@@ -87,7 +108,7 @@ class SmartRetriever:
         return all_results[:top_k]
 ```
 
-### 2.3 上下文压缩（Context Compression）
+### 上下文压缩（Context Compression）
 
 > 在有限的 Context Window 中装更多有效信息。
 
@@ -113,7 +134,7 @@ class ContextCompressor:
         return f"[摘要] {summary}\n\n[最近对话]\n{recent_text}"
 ```
 
-### 2.4 分层布局（Hierarchical Layout）
+### 分层布局（Hierarchical Layout）
 
 > 上下文窗口中的信息要有清晰层次结构。
 
@@ -128,11 +149,11 @@ class ContextCompressor:
 └──────────────────────────────────────────┘
 ```
 
-### 2.5 记忆管理（Memory Management）
+### 记忆管理（Memory Management）
 
-> 参考 Day 06 完整设计。核心：短期用 Context Window，长期用向量库+知识图谱，通过检索桥接。
+> 参考 24.06 完整设计。核心：短期用 Context Window，长期用向量库+知识图谱，通过检索桥接。
 
-### 2.6 动态适配（Dynamic Adaptation）
+### 动态适配（Dynamic Adaptation）
 
 > 根据任务类型和复杂度，动态调整上下文构建策略。
 
@@ -163,7 +184,9 @@ class DynamicContextBuilder:
 
 ---
 
-## 三、RSIE-P 质量评估框架
+<a id="s03"></a>
+
+## 03 · RSIE-P 质量评估框架
 
 | 维度 | 英文 | 含义 | 反面案例 |
 |------|------|------|----------|
@@ -181,13 +204,13 @@ class DynamicContextBuilder:
 
 ---
 
-#### Anthropic 上下文工程进阶策略 (2025.9)
+### Anthropic 上下文工程进阶策略 (2025.9)
 
 > **来源**: Anthropic, *"Effective Context Engineering for AI Agents"* (2025.9.29)
 > **核心观点**: "给定 LLM 受限于有限的注意力预算，好的 Context Engineering 意味着找到最小的高信号 token 集合，
 > 最大化期望输出的可能性。"
 
-##### Anthropic 四大策略维度
+#### Anthropic 四大策略维度
 
 ```
 上下文工程的四个操作维度:
@@ -207,7 +230,7 @@ class DynamicContextBuilder:
 └───────────────────────────────────────────────────────┘
 ```
 
-##### 1. Scratchpad / Memory Tool 模式
+##### Scratchpad / Memory Tool 模式
 
 Anthropic 的 Research Agent 在运行时将计划写入 Memory 文件持久化:
 
@@ -232,7 +255,7 @@ memory_tools = [
 # 例如: 研究任务开始时保存计划，避免上下文窗口超过200K tokens时丢失
 ```
 
-##### 2. Auto-Compaction vs Context Reset
+##### Auto-Compaction vs Context Reset
 
 ```
 两种上下文管理方式的对比:
@@ -253,7 +276,7 @@ Anthropic 发现: Claude Sonnet 4.5 的上下文焦虑严重到
 单靠 Compaction 不足以支撑长时任务，Context Reset 效果更好。
 ```
 
-##### 3. Just-In-Time Context (即时上下文)
+##### Just-In-Time Context (即时上下文)
 
 ```python
 """Just-In-Time Context: 不预加载，按需拉取"""
@@ -286,9 +309,11 @@ class JITContextAgent:
 
 ---
 
-## 四、生产最佳实践
+<a id="s04"></a>
 
-### 4.1 可观测性（Observability）
+## 04 · 生产最佳实践
+
+### 可观测性（Observability）
 
 > **生产第一要素**: 看不到的系统无法调试和优化。
 
@@ -314,7 +339,7 @@ class ObservableAgent:
             return result["content"]
 ```
 
-#### 4.1.1 Langfuse: 开源 LLM 观测平台
+#### Langfuse: 开源 LLM 观测平台
 
 ```python
 """Langfuse: 开源替代 LangSmith"""
@@ -351,7 +376,7 @@ chain.invoke({"query": "..."}, config={"callbacks": [handler]})
 | 评估 | ✅ Evaluator | ✅ Score + 标注 |
 | 适合 | LangChain 重度用户 | 需要自托管/数据主权 |
 
-### 4.2 错误处理与重试
+### 错误处理与重试
 
 ```python
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
@@ -375,7 +400,7 @@ def safe_tool_execution(tool_func, *args, **kwargs):
         return {"success": False, "error": str(e)}
 ```
 
-### 4.3 成本控制
+### 成本控制
 
 ```python
 import tiktoken
@@ -403,7 +428,7 @@ class TokenBudgetManager:
         return "gpt-4o" if complexity in ("complex", "creative") else "gpt-4o-mini"
 ```
 
-### 4.4 Human-in-the-Loop（人机协作）
+### Human-in-the-Loop（人机协作）
 
 > **关键决策需要人类审批**: 不能让 Agent 完全自主执行高风险操作。
 
@@ -447,7 +472,7 @@ graph.add_edge("execute", END)
 app = graph.compile(checkpointer=MemorySaver())
 ```
 
-### 4.5 Guardrails（安全护栏）
+### Guardrails（安全护栏）
 
 > **三层防护**: 输入验证 → 工具调用验证 → 输出过滤。
 
@@ -488,7 +513,9 @@ class AgentGuardrails:
 
 ---
 
-## 五、Agent 工程成熟度金字塔
+<a id="s05"></a>
+
+## 05 · Agent 工程成熟度金字塔
 
 ```
                   ▲
@@ -515,7 +542,9 @@ class AgentGuardrails:
 
 ---
 
-## 六、生产部署架构
+<a id="s06"></a>
+
+## 06 · 生产部署架构
 
 ```
 ┌───────────────────────────────────────────────────┐
@@ -542,7 +571,7 @@ class AgentGuardrails:
 └───────────────────────────────────────────────────┘
 ```
 
-### 6.1 Claude Agent SDK 生产部署
+### Claude Agent SDK 生产部署
 
 > **Claude Agent SDK** (2025) 是 Anthropic 发布的 Agent 框架，将 Claude Code 的 Agent Loop 和工具集以 Python/TypeScript SDK 形式提供。
 
@@ -592,13 +621,22 @@ Claude Agent SDK 核心特性:
 
 ---
 
-## 八、动手练习
+<a id="s07"></a>
+
+## 07 · 动手练习
 
 ### 练习1: 完整上下文构建管道
+
 构建 ContextPipeline 类，依次执行：检索文档 → 压缩文档 → 加载记忆 → 分层组装上下文。
 
 ### 练习2: 成本控制中间件
+
 为 FastAPI Agent 服务添加成本控制中间件：每用户每日 token 限额，超限返回友好提示。
 
 ### 练习3: 完整安全护栏
+
 实现三层护栏系统（输入检测 / 工具验证 / 输出过滤），编写测试用例验证有效性。
+
+---
+
+[← 上一篇 · Agent 短期与长期记忆](Day06-Agent记忆系统设计.md) · [本单元目录](../../CATALOG.md#unit-24) · [下一篇 · ReAct 推理与行动循环 →](../Agentic-Loop/Day01-Agent-Loop基础与ReAct模式.md)

@@ -1,6 +1,27 @@
-# Day 06 - Agent记忆系统设计
+# Agent 短期与长期记忆
 
-## 一、为什么 Agent 需要记忆
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [24 Agent 工具与协作](../../CATALOG.md#unit-24) · 第 06 课
+
+> **学习目标**　如何区分会话状态与需要跨会话保留的信息？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 为什么 Agent 需要记忆](#s01)
+- [02 · 人类记忆 → Agent 记忆映射](#s02)
+- [03 · 记忆分类详解](#s03)
+- [04 · 记忆实现方案](#s04)
+- [05 · 前沿研究进展](#s05)
+- [06 · LangGraph 记忆实现](#s06)
+- [07 · 完整记忆架构](#s07)
+- [08 · 方案对比](#s08)
+- [09 · 动手练习](#s09)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么 Agent 需要记忆
 
 > **核心痛点**: 没有记忆的 Agent 每次对话都"失忆"，无法积累经验或记住用户偏好。
 
@@ -19,7 +40,9 @@
 
 ---
 
-## 二、人类记忆 → Agent 记忆映射
+<a id="s02"></a>
+
+## 02 · 人类记忆 → Agent 记忆映射
 
 ```
 人类记忆                          Agent 记忆
@@ -38,12 +61,15 @@
 
 ---
 
-## 三、记忆分类详解
+<a id="s03"></a>
 
-### 3.1 感觉记忆
+## 03 · 记忆分类详解
+
+### 感觉记忆
+
 > 用户当前输入的原始数据，仅用于当前步骤，通过函数参数传递。
 
-### 3.2 短期/工作记忆（Context Window）
+### 短期/工作记忆（Context Window）
 
 > LLM 当前"能看到"的全部信息，有固定大小限制。
 
@@ -57,7 +83,7 @@ Context Window (128K):
   问题: 超过窗口时早期信息被丢弃
 ```
 
-### 3.3 长期记忆
+### 长期记忆
 
 - **情景记忆(Episodic)**: 具体交互事件 — "用户1月15日问了K8s部署问题"
 - **语义记忆(Semantic)**: 结构化知识事实 — "用户是后端开发者，主要用Python"
@@ -65,9 +91,11 @@ Context Window (128K):
 
 ---
 
-## 四、记忆实现方案
+<a id="s04"></a>
 
-### 4.1 方案一：截断/摘要记忆
+## 04 · 记忆实现方案
+
+### 方案一：截断/摘要记忆
 
 > **思路**: 对话历史超限时，对早期内容摘要压缩。
 
@@ -104,7 +132,7 @@ class SummaryMemory:
         return ctx
 ```
 
-### 4.2 方案二：向量存储记忆（RAG-based）
+### 方案二：向量存储记忆（RAG-based）
 
 > **思路**: 对话历史存入向量数据库，根据当前问题检索相关历史。
 
@@ -143,7 +171,7 @@ vmem.add_fact("用户偏好使用FastAPI框架")
 relevant = vmem.recall("FastAPI的部署方式")  # → ["用户偏好使用FastAPI框架", ...]
 ```
 
-### 4.3 方案三：知识图谱记忆
+### 方案三：知识图谱记忆
 
 > **思路**: 用图结构存储实体关系，支持精确关系查询和推理。
 
@@ -190,7 +218,7 @@ kg.extract_and_store("张三是Python开发者，在团队甲后端团队工作"
 print(kg.query("张三"))  # {"职业": ["Python开发者"], "工作单位": ["团队甲"]}
 ```
 
-### 4.4 方案四：Mem0 生产级记忆
+### 方案四：Mem0 生产级记忆
 
 > **Mem0**: 专为 AI Agent 设计的生产级记忆层，自动管理记忆增删改查。
 
@@ -216,7 +244,7 @@ for r in results:
 mem.add("我已从团队甲转岗，现在在团队乙工作", user_id="zhangsan")
 ```
 
-### 4.5 方案五：Anthropic Memory Tool (2025)
+### 方案五：Anthropic Memory Tool (2025)
 
 > **来源**: Anthropic 平台工具，随 Claude Sonnet 4.5 发布
 
@@ -271,7 +299,7 @@ memory_tools = [
 > - Anthropic Memory Tool: 文件级操作、Agent 主动决定读写、开发者控制存储
 > - 两者可以结合: 用 Memory Tool 保存结构化笔记，用 Mem0 保存隐式偏好
 
-### 4.6 方案六：Zep 时序知识图谱记忆
+### 方案六：Zep 时序知识图谱记忆
 
 > **Zep**: 企业级记忆框架，核心特点是自动提取实体关系并附带**时序信息**，适合需要追踪用户长期变化的场景。
 
@@ -307,9 +335,11 @@ memory = await zep.memory.get(session_id="session_123")
 
 ---
 
-## 五、前沿研究进展
+<a id="s05"></a>
 
-### 5.1 A-Mem（NeurIPS 2025）— Zettelkasten 卡片盒
+## 05 · 前沿研究进展
+
+### A-Mem（NeurIPS 2025）— Zettelkasten 卡片盒
 
 > 每个记忆是"笔记卡片"，含内容、标签、链接。新记忆自动与现有记忆建立关联，支持自组织演化。
 
@@ -320,11 +350,11 @@ memory = await zep.memory.get(session_id="session_123")
                                   Note3 ←→ Note4
 ```
 
-### 5.2 AgeMem（ACL 2026）— 遗忘曲线
+### AgeMem（ACL 2026）— 遗忘曲线
 
 > 记忆有时效性和"年龄"属性。长期未访问的记忆衰减，频繁访问的得到强化，防止无限膨胀。
 
-### 5.3 MIRIX — 6种记忆类型
+### MIRIX — 6种记忆类型
 
 | 类型 | 作用 | 示例 |
 |------|------|------|
@@ -335,7 +365,7 @@ memory = await zep.memory.get(session_id="session_123")
 | Emotional | 情感标注 | "用户对上次回答不满意" |
 | Prospective | 未来计划 | "明天需要跟进部署结果" |
 
-### 5.4 CraniMem — 门控多阶段
+### CraniMem — 门控多阶段
 
 ```
 输入 → [感觉门控] → 短期记忆 → [巩固门控] → 长期记忆
@@ -345,9 +375,11 @@ memory = await zep.memory.get(session_id="session_123")
 
 ---
 
-## 六、LangGraph 记忆实现
+<a id="s06"></a>
 
-### 6.1 Checkpointer：会话状态持久化
+## 06 · LangGraph 记忆实现
+
+### Checkpointer：会话状态持久化
 
 > **Checkpointer**: 保存 Graph 运行状态，实现单次会话内的记忆和断点恢复。
 
@@ -387,7 +419,7 @@ result2 = graph.invoke({"messages": [HumanMessage(content="我叫什么？")]}, 
 print(result2["messages"][-1].content)  # "我不知道你叫什么"
 ```
 
-### 6.2 Store：跨会话长期记忆
+### Store：跨会话长期记忆
 
 > **Store**: LangGraph 持久化键值存储，跨会话保存和检索信息。
 
@@ -450,7 +482,9 @@ print(result["messages"][-1].content)  # "你喜欢FastAPI！" ← 跨会话记�
 
 ---
 
-## 七、完整记忆架构
+<a id="s07"></a>
+
+## 07 · 完整记忆架构
 
 ```
 ┌──────────────────────────────────────────────────────┐
@@ -477,7 +511,9 @@ print(result["messages"][-1].content)  # "你喜欢FastAPI！" ← 跨会话记�
 
 ---
 
-## 八、方案对比
+<a id="s08"></a>
+
+## 08 · 方案对比
 
 | 维度 | 截断/摘要 | 向量存储 | 知识图谱 | Mem0 | Zep | Anthropic Memory Tool |
 |------|-----------|----------|----------|------|-----|----------------------|
@@ -489,13 +525,22 @@ print(result["messages"][-1].content)  # "你喜欢FastAPI！" ← 跨会话记�
 
 ---
 
-## 十、动手练习
+<a id="s09"></a>
+
+## 09 · 动手练习
 
 ### 练习1: 带遗忘曲线的记忆系统
+
 扩展 VectorMemory，为每条记忆添加访问次数和最后访问时间，实现基于艾宾浩斯遗忘曲线的衰减机制。
 
 ### 练习2: LangGraph Store 长期记忆
+
 用 `InMemoryStore` 实现跨会话记住用户偏好的客服 Agent，记住姓名、常用产品、历史问题。
 
 ### 练习3: 混合记忆架构
+
 结合向量存储+知识图谱实现混合记忆系统，查询时同时检索两种存储并合并结果。
+
+---
+
+[← 上一篇 · A2A 协议与跨框架协作](Day05-A2A协议与跨框架协作.md) · [本单元目录](../../CATALOG.md#unit-24) · [下一篇 · 上下文管理与 Agent 部署 →](Day07-上下文工程与Agent生产部署.md)

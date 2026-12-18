@@ -1,11 +1,32 @@
-## Go 服务 Docker 与 K8s 部署
+# Go 服务容器化与 Kubernetes 部署
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [17 Go 服务开发与部署](../../CATALOG.md#unit-17) · 第 07 课
+
+> **学习目标**　从镜像构建到就绪检查，如何验证服务能接收请求？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 多阶段 Dockerfile](#s01)
+- [02 · Docker 镜像优化策略](#s02)
+- [03 · Kubernetes 资源配置](#s03)
+- [04 · 优雅关闭（Graceful Shutdown）](#s04)
+- [05 · 健康检查端点](#s05)
+- [06 · HPA 自动伸缩](#s06)
+- [07 · ConfigMap 与 Secret 管理](#s07)
+- [08 · CI/CD 流水线（GitHub Actions）](#s08)
+- [09 · Helm Chart 基础](#s09)
+
+</details>
 
 > 容器化是 Go 微服务上线的标准路径。本篇从 **Dockerfile 编写、镜像优化** 到 **Kubernetes 资源配置、弹性伸缩、CI/CD 集成**，覆盖 Go 服务从构建到生产部署的完整链路。
-> 相关主题：[[Docker]] | [[Kubernetes]] | [[Day13-Go项目结构与工程化]] | [[Day26-Go可观测性]]
+> **延伸阅读**　[Docker](../../DevOps/容器/Docker%20镜像与容器生命周期.md) | [Kubernetes](../../DevOps/kubernetes/kubectl%20apply%20全链路.md) | [Go 项目分层与工程化](Day13-Go项目结构与工程化.md) | [Go 服务可观测性](Day26-Go可观测性.md)
 
 ---
 
-### 一、多阶段 Dockerfile
+<a id="s01"></a>
+
+## 01 · 多阶段 Dockerfile
 
 ```mermaid
 graph LR
@@ -72,7 +93,9 @@ CMD ["-config", "/configs/config.yaml"]
 
 ---
 
-### 二、Docker 镜像优化策略
+<a id="s02"></a>
+
+## 02 · Docker 镜像优化策略
 
 | 优化手段 | 说明 | 效果 |
 |---------|------|------|
@@ -106,9 +129,11 @@ vendor/
 
 ---
 
-### 三、Kubernetes 资源配置
+<a id="s03"></a>
 
-#### 3.1 Deployment
+## 03 · Kubernetes 资源配置
+
+### Deployment
 
 ```yaml
 # deploy/k8s/deployment.yaml
@@ -187,7 +212,7 @@ spec:
             name: go-server-config
 ```
 
-#### 3.2 Service 与 Ingress
+### Service 与 Ingress
 
 ```yaml
 # deploy/k8s/service.yaml
@@ -236,7 +261,9 @@ spec:
 
 ---
 
-### 四、优雅关闭（Graceful Shutdown）
+<a id="s04"></a>
+
+## 04 · 优雅关闭（Graceful Shutdown）
 
 ```mermaid
 sequenceDiagram
@@ -316,7 +343,9 @@ func main() {
 
 ---
 
-### 五、健康检查端点
+<a id="s05"></a>
+
+## 05 · 健康检查端点
 
 ```go
 // internal/handler/health.go — 健康检查端点
@@ -363,7 +392,9 @@ func (h *HealthHandler) Readiness(c *gin.Context) {
 
 ---
 
-### 六、HPA 自动伸缩
+<a id="s06"></a>
+
+## 06 · HPA 自动伸缩
 
 ```yaml
 # deploy/k8s/hpa.yaml — 水平 Pod 自动伸缩
@@ -411,7 +442,9 @@ spec:
 
 ---
 
-### 七、ConfigMap 与 Secret 管理
+<a id="s07"></a>
+
+## 07 · ConfigMap 与 Secret 管理
 
 ```yaml
 # deploy/k8s/configmap.yaml — 应用配置
@@ -447,7 +480,9 @@ stringData:
 
 ---
 
-### 八、CI/CD 流水线（GitHub Actions）
+<a id="s08"></a>
+
+## 08 · CI/CD 流水线（GitHub Actions）
 
 ```yaml
 # .github/workflows/deploy.yaml
@@ -503,7 +538,9 @@ jobs:
 
 ---
 
-### 九、Helm Chart 基础
+<a id="s09"></a>
+
+## 09 · Helm Chart 基础
 
 ```
 deploy/helm/go-server/
@@ -566,3 +603,7 @@ helm upgrade --install go-server ./deploy/helm/go-server \
   --set image.tag=v1.2.3 \
   --namespace production
 ```
+
+---
+
+[← 上一篇 · Go 项目分层与工程化](Day13-Go项目结构与工程化.md) · [本单元目录](../../CATALOG.md#unit-17) · [下一篇 · Worker Pool 与并发上限 →](Day15-Worker%20Pool模式.md)

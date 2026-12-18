@@ -1,10 +1,32 @@
-## Interface 与 Error 深度解析
+# Go 接口与错误处理
 
-> 关联知识：[[Day06-Go内存管理与GC]]（interface 导致逃逸分析）、[[Day07-slice与map底层]]（类型系统基础）、[[Day03-sync包与并发原语]]（error group 模式）
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [16 Go 并发与语言基础](../../CATALOG.md#unit-16) · 第 05 课
+
+> **学习目标**　错误被包装以后，如何判定其类型和来源？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · Interface 基础：隐式实现与鸭子类型](#s01)
+- [02 · Interface 底层结构：iface 与 eface](#s02)
+- [03 · 空接口 interface{} / any 与类型断言](#s03)
+- [04 · 经典陷阱：nil interface vs interface holding nil](#s04)
+- [05 · Error 作为 Interface](#s05)
+- [06 · Error Wrapping：错误链](#s06)
+- [07 · Sentinel Error vs 自定义类型 vs Error Wrapping 决策](#s07)
+- [08 · 为什么 Go 没有 try-catch](#s08)
+- [09 · panic / recover：最后的防线](#s09)
+- [10 · Interface 使用的性能考量](#s10)
+
+</details>
+
+> 关联知识：[Go 内存分配与垃圾回收](Day06-Go内存管理与GC.md)（interface 导致逃逸分析）、[slice、map 与底层存储](Day07-slice与map底层.md)（类型系统基础）、[sync 包与并发原语](Day03-sync包与并发原语.md)（error group 模式）
 
 ---
 
-### 一、Interface 基础：隐式实现与鸭子类型
+<a id="s01"></a>
+
+## 01 · Interface 基础：隐式实现与鸭子类型
 
 Go 的 interface 采用**隐式实现**——不需要 `implements` 关键字。只要一个类型实现了 interface 定义的所有方法，它就自动满足该 interface。这是 Go 与 Java/C++ 最大的区别之一。
 
@@ -32,7 +54,9 @@ var w Writer = &FileWriter{Path: "/tmp/log"}
 
 ---
 
-### 二、Interface 底层结构：iface 与 eface
+<a id="s02"></a>
+
+## 02 · Interface 底层结构：iface 与 eface
 
 Go runtime 中 interface 变量有两种内部表示：
 
@@ -83,7 +107,9 @@ type itab struct {
 
 ---
 
-### 三、空接口 interface{} / any 与类型断言
+<a id="s03"></a>
+
+## 03 · 空接口 interface{} / any 与类型断言
 
 `any` 是 Go 1.18 引入的 `interface{}` 别名。空接口可以持有任何类型的值。
 
@@ -120,7 +146,9 @@ func describe(i any) string {
 
 ---
 
-### 四、经典陷阱：nil interface vs interface holding nil
+<a id="s04"></a>
+
+## 04 · 经典陷阱：nil interface vs interface holding nil
 
 这是 Go 常见的陷阱，也是实际生产中的 bug 来源：
 
@@ -182,7 +210,9 @@ func doSomething(fail bool) error {
 
 ---
 
-### 五、Error 作为 Interface
+<a id="s05"></a>
+
+## 05 · Error 作为 Interface
 
 Go 的 error 就是一个最简单的 interface：
 
@@ -219,7 +249,9 @@ func callAPI() error {
 
 ---
 
-### 六、Error Wrapping：错误链
+<a id="s06"></a>
+
+## 06 · Error Wrapping：错误链
 
 Go 1.13 引入了错误链机制，这是现代 Go 错误处理的核心：
 
@@ -269,7 +301,9 @@ func main() {
 
 ---
 
-### 七、Sentinel Error vs 自定义类型 vs Error Wrapping 决策
+<a id="s07"></a>
+
+## 07 · Sentinel Error vs 自定义类型 vs Error Wrapping 决策
 
 | 方案 | 示例 | 适用场景 | 注意事项 |
 |------|------|----------|----------|
@@ -287,7 +321,9 @@ graph TD
 
 ---
 
-### 八、为什么 Go 没有 try-catch
+<a id="s08"></a>
+
+## 08 · 为什么 Go 没有 try-catch
 
 Go 的设计哲学：**错误是正常的控制流，不是异常**。
 
@@ -302,7 +338,9 @@ Go 的设计哲学：**错误是正常的控制流，不是异常**。
 
 ---
 
-### 九、panic / recover：最后的防线
+<a id="s09"></a>
+
+## 09 · panic / recover：最后的防线
 
 `panic` 不是常规错误处理手段，只用于**真正不可恢复的情况**：
 
@@ -348,7 +386,9 @@ router := gin.Default() // Default() 自带 Logger + Recovery 中间件
 
 ---
 
-### 十、Interface 使用的性能考量
+<a id="s10"></a>
+
+## 10 · Interface 使用的性能考量
 
 interface 调用涉及**动态分派**（通过 itab 方法表查找），比直接调用慢。在热路径上需要注意：
 
@@ -361,4 +401,8 @@ var w io.Writer = buf
 w.Write(data)
 ```
 
-另外，把值类型赋给 interface 会触发**逃逸到堆**（因为 interface 的 data 字段存指针），这与 [[Day06-Go内存管理与GC]] 中的逃逸分析直接相关。
+另外，把值类型赋给 interface 会触发**逃逸到堆**（因为 interface 的 data 字段存指针），这与 [Go 内存分配与垃圾回收](Day06-Go内存管理与GC.md) 中的逃逸分析直接相关。
+
+---
+
+[← 上一篇 · context 与任务取消](Day04-context包.md) · [本单元目录](../../CATALOG.md#unit-16) · [下一篇 · Go 内存分配与垃圾回收 →](Day06-Go内存管理与GC.md)

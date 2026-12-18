@@ -1,14 +1,35 @@
-## DevSecOps 与软件供应链安全 —— CI/CD 流水线的免疫系统
+# DevSecOps 与软件供应链安全
 
-> **DevOps 核心知识点**：什么是安全左移？SAST 和 SCA 各扫什么？SBOM 是什么、为什么重要？镜像扫描在流水线哪个阶段做？Cosign 签名和 Keyless 签名有什么区别？OPA Gatekeeper 和 Kyverno 怎么选？如何构建一条完整的 DevSecOps 流水线？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [10 持续集成与交付](../../CATALOG.md#unit-10) · 第 02 课
+
+> **学习目标**　从源码到部署，在哪些环节验证制品来源和完整性？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 安全左移 Shift-Left —— 越早发现越便宜修](#s01)
+- [02 · 代码层安全 —— SAST 静态分析](#s02)
+- [03 · 依赖层安全 —— SCA 软件成分分析](#s03)
+- [04 · 镜像层安全 —— 容器扫描三阶段](#s04)
+- [05 · 镜像签名 —— 防篡改的最后保障](#s05)
+- [06 · 准入控制 —— 最后一道防线](#s06)
+- [07 · 分支保护与代码审计](#s07)
+- [08 · 完整 DevSecOps 流水线全景](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **思考题**　什么是安全左移？SAST 和 SCA 各扫什么？SBOM 是什么、为什么重要？镜像扫描在流水线哪个阶段做？Cosign 签名和 Keyless 签名有什么区别？OPA Gatekeeper 和 Kyverno 怎么选？如何构建一条完整的 DevSecOps 流水线？
 >
-> **深度延伸**：准入控制 Webhook 底层机制详见 [[Kube-APIServer 与 etcd]]；镜像构建与分层原理详见 [[Docker 镜像与容器生命周期]]；GitOps 交付体系详见 [[GitOps与ArgoCD深度]]。
+> **深度延伸**：准入控制 Webhook 底层机制详见 [Kube-APIServer 与 etcd](../kubernetes/Kube-APIServer%20与%20etcd.md)；镜像构建与分层原理详见 [Docker 镜像与容器生命周期](../容器/Docker%20镜像与容器生命周期.md)；GitOps 交付体系详见 [GitOps与ArgoCD深度](GitOps与ArgoCD深度.md)。
 
 ---
 
-### 一、安全左移 Shift-Left —— 越早发现越便宜修
+<a id="s01"></a>
 
-#### 1. 传统模式 vs 左移模式
+## 01 · 安全左移 Shift-Left —— 越早发现越便宜修
+
+### 传统模式 vs 左移模式
 
 传统安全审计发生在上线之后：开发 → 测试 → 上线 → 安全团队审计 → 发现漏洞 → 回退修复。此时代码已经上线甚至面向用户，修复成本是开发阶段的 **100 倍**（IBM Systems Sciences Institute 数据）。
 
@@ -34,7 +55,7 @@ graph LR
     style S3 fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 2. 修复成本与阶段关系
+### 修复成本与阶段关系
 
 | 发现阶段 | 修复成本（相对值） | 原因 |
 |---------|-----------------|------|
@@ -44,15 +65,17 @@ graph LR
 | **上线后** | **30x** | 紧急回退、通知用户、可能有数据泄露 |
 | **被攻击后** | **100x+** | 法律合规、品牌损失、用户信任崩塌 |
 
-> **WHY**：安全左移的本质是**反馈循环缩短**——开发者在 IDE 里写完代码 30 秒就看到漏洞告警，比上线一个月后安全团队发邮件通知，反馈效率差 1000 倍。这和 [[DAG流水线与质量门禁]] 中"质量门禁越早拦截越好"是同一个道理。
+> **WHY**：安全左移的本质是**反馈循环缩短**——开发者在 IDE 里写完代码 30 秒就看到漏洞告警，比上线一个月后安全团队发邮件通知，反馈效率差 1000 倍。这和 [DAG流水线与质量门禁](DAG流水线与质量门禁.md) 中"质量门禁越早拦截越好"是同一个道理。
 
 ---
 
-### 二、代码层安全 —— SAST 静态分析
+<a id="s02"></a>
+
+## 02 · 代码层安全 —— SAST 静态分析
 
 > **一句话**：SAST = 不运行代码就能发现漏洞，像代码的 X 光机。
 
-#### 1. SonarQube 深度
+### SonarQube 深度
 
 SonarQube 是最主流的 SAST 平台，核心概念：
 
@@ -95,7 +118,7 @@ jobs:
         # Quality Gate 不通过 → 此 step 失败 → PR 无法合并
 ```
 
-#### 2. Semgrep —— 比 regex 更强的 AST 匹配
+### Semgrep —— 比 regex 更强的 AST 匹配
 
 Semgrep 用 YAML DSL 编写规则，基于 **AST（抽象语法树）** 匹配而非正则，能理解代码结构：
 
@@ -117,11 +140,13 @@ rules:
 
 ---
 
-### 三、依赖层安全 —— SCA 软件成分分析
+<a id="s03"></a>
+
+## 03 · 依赖层安全 —— SCA 软件成分分析
 
 > **一句话**：你的代码可能只占 10%，另外 90% 是开源依赖——攻击者瞄准的正是这 90%。
 
-#### 1. 为什么依赖是最大攻击面
+### 为什么依赖是最大攻击面
 
 | 事件 | 影响 | 根因 |
 |------|------|------|
@@ -129,13 +154,13 @@ rules:
 | **left-pad（2016）** | npm 生态半数项目构建失败 | 11 行代码的包被作者删除 |
 | **event-stream（2018）** | 比特币钱包被盗 | 恶意开发者获得维护权后植入后门 |
 
-#### 2. SBOM —— 软件物料清单
+### SBOM —— 软件物料清单
 
 **SBOM（Software Bill of Materials）** = 软件的"配料表"，记录每个服务用了哪些依赖、什么版本。
 
 > **WHY**：Log4Shell 爆发时，没有 SBOM 的团队花了数周排查"我们哪些服务用了 Log4j"。有 SBOM 的团队**秒级查询**——这就是 SBOM 的价值。
 
-#### 3. Syft 生成 SBOM + Grype 扫描
+### Syft 生成 SBOM + Grype 扫描
 
 ```bash
 # 1. 用 Syft 生成 SBOM（CycloneDX 格式）
@@ -161,11 +186,13 @@ grype myapp:v1.2.3 --fail-on high
 
 ---
 
-### 四、镜像层安全 —— 容器扫描三阶段
+<a id="s04"></a>
+
+## 04 · 镜像层安全 —— 容器扫描三阶段
 
 > **一句话**：镜像扫描不是做一次就够——构建时、准入时、运行时三道关卡缺一不可。
 
-#### 1. Trivy 三阶段扫描策略
+### Trivy 三阶段扫描策略
 
 ```mermaid
 graph LR
@@ -193,7 +220,7 @@ graph LR
 - **准入时**：防止有人绕过 CI 直接推镜像部署（供应链攻击）
 - **运行时**：漏洞是动态的——今天安全的镜像，明天可能因为新 CVE 披露而变得危险
 
-#### 2. Trivy 集成 CI 完整示例
+### Trivy 集成 CI 完整示例
 
 ```yaml
 # .github/workflows/trivy.yml
@@ -236,15 +263,17 @@ jobs:
 
 ---
 
-### 五、镜像签名 —— 防篡改的最后保障
+<a id="s05"></a>
+
+## 05 · 镜像签名 —— 防篡改的最后保障
 
 > **一句话**：签名 = 证明"这个镜像确实是我的 CI 构建的，没被任何人动过手脚"。
 
-#### 1. 为什么需要签名
+### 为什么需要签名
 
 供应链攻击的典型手法：攻击者入侵 Registry，将恶意镜像替换为同名 tag。没有签名验证的集群会直接拉取并运行恶意镜像——**tag 是可变的（mutable），digest 和签名才是不可篡改的**。
 
-#### 2. Cosign 签名 + 验证
+### Cosign 签名 + 验证
 
 ```bash
 # === 传统密钥对签名 ===
@@ -262,7 +291,7 @@ cosign verify myregistry.com/myapp:v1.2.3 \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com
 ```
 
-#### 3. Keyless 签名链路
+### Keyless 签名链路
 
 ```mermaid
 sequenceDiagram
@@ -288,13 +317,15 @@ sequenceDiagram
 
 ---
 
-### 六、准入控制 —— 最后一道防线
+<a id="s06"></a>
+
+## 06 · 准入控制 —— 最后一道防线
 
 > **一句话**：准入控制 = K8s 集群的安检门——不合规的 Pod 压根创建不出来。
 
-Admission Webhook 原理回顾（详见 [[Kube-APIServer 与 etcd]]）：所有写请求经过 AuthN/AuthZ 后，还要过 **MutatingWebhook**（修改请求）和 **ValidatingWebhook**（拒绝不合规请求）。
+Admission Webhook 原理回顾（详见 [Kube-APIServer 与 etcd](../kubernetes/Kube-APIServer%20与%20etcd.md)）：所有写请求经过 AuthN/AuthZ 后，还要过 **MutatingWebhook**（修改请求）和 **ValidatingWebhook**（拒绝不合规请求）。
 
-#### 1. OPA Gatekeeper
+### OPA Gatekeeper
 
 **Gatekeeper** = OPA（Open Policy Agent）的 K8s 原生集成。使用 **Rego 语言** 编写策略：
 
@@ -343,7 +374,7 @@ spec:
     tags: ["latest"]
 ```
 
-#### 2. Kyverno —— YAML 原生策略
+### Kyverno —— YAML 原生策略
 
 Kyverno 不需要学 Rego，直接用 YAML 写策略，学习曲线更平：
 
@@ -392,7 +423,7 @@ spec:
                     subject: "https://github.com/myorg/*"
 ```
 
-#### 3. OPA Gatekeeper vs Kyverno 选型
+### OPA Gatekeeper vs Kyverno 选型
 
 | 维度 | OPA Gatekeeper | Kyverno |
 |------|---------------|---------|
@@ -407,11 +438,13 @@ spec:
 
 ---
 
-### 七、分支保护与代码审计
+<a id="s07"></a>
+
+## 07 · 分支保护与代码审计
 
 > **一句话**：代码安全的第一道门不是工具，是人——Code Review 是最有效的安全防线。
 
-#### 1. PR 必须过 CI + Code Review
+### PR 必须过 CI + Code Review
 
 ```yaml
 # GitHub Branch Protection Rules（通过 UI 或 API 配置）
@@ -429,7 +462,7 @@ spec:
 - require_signed_commits: true             # 必须 GPG/SSH 签名 commit
 ```
 
-#### 2. CODEOWNERS 文件
+### CODEOWNERS 文件
 
 ```bash
 # .github/CODEOWNERS
@@ -447,7 +480,9 @@ spec:
 
 ---
 
-### 八、完整 DevSecOps 流水线全景
+<a id="s08"></a>
+
+## 08 · 完整 DevSecOps 流水线全景
 
 ```mermaid
 graph TB
@@ -496,20 +531,26 @@ graph TB
 | **准入** | Kyverno / Gatekeeper | 禁止 latest、禁止 privileged、必须签名 | Pod 创建被拒绝 |
 | **运行时** | Trivy CronJob | 新披露的 CVE | 告警 + 自动升级 PR |
 
-> **WHY 需要这么多层？** 纵深防御（Defense in Depth）——任何单点都可能被绕过。CI 被跳过？准入控制拦住。签名被伪造？透明日志可审计。SAST 漏报？运行时巡检兜底。**安全不是一把锁，是一套免疫系统**。这与 [[安全与可观测性]] 中 RBAC + NetworkPolicy + PDB 的纵深防御理念一脉相承。
+> **WHY 需要这么多层？** 纵深防御（Defense in Depth）——任何单点都可能被绕过。CI 被跳过？准入控制拦住。签名被伪造？透明日志可审计。SAST 漏报？运行时巡检兜底。**安全不是一把锁，是一套免疫系统**。这与 [安全与可观测性](../kubernetes/安全与可观测性.md) 中 RBAC + NetworkPolicy + PDB 的纵深防御理念一脉相承。
 
 ---
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 | 本文主题 | 关联笔记 | 连接点 |
 |---------|---------|--------|
-| Admission Webhook 原理 | [[Kube-APIServer 与 etcd]] | 准入控制是 APIServer 请求链路的一环 |
-| 镜像构建与分层 | [[Docker 镜像与容器生命周期]] | base image 扫描需要理解镜像分层 |
-| CI/CD 流水线结构 | [[DAG流水线与质量门禁]] | DevSecOps 各阶段门禁是 DAG 流水线的安全节点 |
-| GitOps 交付 | [[GitOps与ArgoCD深度]] | ArgoCD 部署时触发准入控制链 |
-| 渐进式交付 | [[渐进式交付]] | 金丝雀发布前应完成安全门禁 |
-| RBAC 与 NetworkPolicy | [[安全与可观测性]] | 准入控制 + RBAC + NetworkPolicy 构成纵深防御 |
-| Operator 与 CRD | [[Operator与CRD]] | Gatekeeper/Kyverno 本身是 Operator 模式 |
-| Helm Chart 安全 | [[扩展模式与配置管理]] | Helm Chart 发布前应做安全扫描 |
-| 镜像发布策略 | [[发布策略与资源管理]] | 滚动更新的镜像必须经过签名验证 |
+| Admission Webhook 原理 | [Kube-APIServer 与 etcd](../kubernetes/Kube-APIServer%20与%20etcd.md) | 准入控制是 APIServer 请求链路的一环 |
+| 镜像构建与分层 | [Docker 镜像与容器生命周期](../容器/Docker%20镜像与容器生命周期.md) | base image 扫描需要理解镜像分层 |
+| CI/CD 流水线结构 | [DAG流水线与质量门禁](DAG流水线与质量门禁.md) | DevSecOps 各阶段门禁是 DAG 流水线的安全节点 |
+| GitOps 交付 | [GitOps与ArgoCD深度](GitOps与ArgoCD深度.md) | ArgoCD 部署时触发准入控制链 |
+| 渐进式交付 | [渐进式交付](渐进式交付.md) | 金丝雀发布前应完成安全门禁 |
+| RBAC 与 NetworkPolicy | [安全与可观测性](../kubernetes/安全与可观测性.md) | 准入控制 + RBAC + NetworkPolicy 构成纵深防御 |
+| Operator 与 CRD | [Operator与CRD](../kubernetes/Operator与CRD.md) | Gatekeeper/Kyverno 本身是 Operator 模式 |
+| Helm Chart 安全 | [扩展模式与配置管理](../kubernetes/扩展模式与配置管理.md) | Helm Chart 发布前应做安全扫描 |
+| 镜像发布策略 | [发布策略与资源管理](../kubernetes/发布策略与资源管理.md) | 滚动更新的镜像必须经过签名验证 |
+
+---
+
+[← 上一篇 · DAG 流水线与质量门禁](DAG流水线与质量门禁.md) · [本单元目录](../../CATALOG.md#unit-10) · [下一篇 · GitOps 与 Argo CD 同步 →](GitOps与ArgoCD深度.md)

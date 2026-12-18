@@ -1,11 +1,31 @@
-## Go缓存设计
+# Go 缓存设计与并发回源
 
->
-> 相关主题：[[Day11-Go数据库操作]] | [[Day24-Go限流熔断降级]] | [[Day23-分布式事务与一致性]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 11 课
+
+> **学习目标**　多个请求同时缓存未命中时，如何合并回源请求？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 缓存读写模式](#s01)
+- [02 · 缓存三大问题](#s02)
+- [03 · Go 解决缓存穿透](#s03)
+- [04 · Go 解决缓存击穿（singleflight）](#s04)
+- [05 · 本地缓存方案对比](#s05)
+- [06 · Redis 缓存数据结构选择](#s06)
+- [07 · 缓存一致性方案](#s07)
+- [08 · 热点 Key 检测与处理](#s08)
+- [09 · 多级缓存架构](#s09)
+
+</details>
+
+> **延伸阅读**　[Go 数据库连接池与事务](Day11-Go数据库操作.md) | [Go 限流、熔断与降级](Day24-Go限流熔断降级.md) | [Go 分布式事务与一致性](Day23-分布式事务与一致性.md)
 
 ---
 
-### 1. 缓存读写模式
+<a id="s01"></a>
+
+## 01 · 缓存读写模式
 
 ```mermaid
 graph LR
@@ -28,7 +48,9 @@ graph LR
 
 ---
 
-### 2. 缓存三大问题
+<a id="s02"></a>
+
+## 02 · 缓存三大问题
 
 ```mermaid
 graph TD
@@ -54,9 +76,11 @@ graph TD
 
 ---
 
-### 3. Go 解决缓存穿透
+<a id="s03"></a>
 
-#### 3.1 缓存空值
+## 03 · Go 解决缓存穿透
+
+### 缓存空值
 
 ```go
 package cache
@@ -105,7 +129,7 @@ func GetUser(ctx context.Context, rdb *redis.Client, userID string) (*User, erro
 }
 ```
 
-#### 3.2 布隆过滤器
+### 布隆过滤器
 
 ```go
 package cache
@@ -144,7 +168,9 @@ func (bf *BloomFilter) MightExist(key string) bool {
 
 ---
 
-### 4. Go 解决缓存击穿（singleflight）
+<a id="s04"></a>
+
+## 04 · Go 解决缓存击穿（singleflight）
 
 ```go
 package cache
@@ -206,7 +232,9 @@ func GetProductWithSingleflight(ctx context.Context, rdb *redis.Client, productI
 
 ---
 
-### 5. 本地缓存方案对比
+<a id="s05"></a>
+
+## 05 · 本地缓存方案对比
 
 | 库 | 淘汰策略 | 并发安全 | GC 友好 | 特点 |
 |-----|---------|---------|---------|------|
@@ -216,7 +244,7 @@ func GetProductWithSingleflight(ctx context.Context, rdb *redis.Client, productI
 | groupcache | LRU | 是 | 否 | 分布式本地缓存，memcached 作者 |
 | freecache | LRU + 近似 | 是 | 是（零 GC） | 预分配内存，零 GC |
 
-#### 使用 ristretto 本地缓存
+### 使用 ristretto 本地缓存
 
 ```go
 package cache
@@ -259,7 +287,9 @@ func example() {
 
 ---
 
-### 6. Redis 缓存数据结构选择
+<a id="s06"></a>
+
+## 06 · Redis 缓存数据结构选择
 
 | 场景 | Redis 数据结构 | 示例 |
 |------|---------------|------|
@@ -273,7 +303,9 @@ func example() {
 
 ---
 
-### 7. 缓存一致性方案
+<a id="s07"></a>
+
+## 07 · 缓存一致性方案
 
 ```mermaid
 graph TD
@@ -300,7 +332,7 @@ graph TD
 | Canal/Binlog 监听 | 最终一致 | 高 | 秒级延迟 |
 | 加分布式锁 | 强一致 | 高 | 性能下降 |
 
-#### 延迟双删实现
+### 延迟双删实现
 
 ```go
 package cache
@@ -334,7 +366,9 @@ func UpdateWithDoubleDelete(ctx context.Context, rdb *redis.Client, key string, 
 
 ---
 
-### 8. 热点 Key 检测与处理
+<a id="s08"></a>
+
+## 08 · 热点 Key 检测与处理
 
 ```mermaid
 graph TD
@@ -374,7 +408,9 @@ func SetHotKey(ctx context.Context, rdb *redis.Client, key, value string, shards
 
 ---
 
-### 9. 多级缓存架构
+<a id="s09"></a>
+
+## 09 · 多级缓存架构
 
 ```mermaid
 graph LR
@@ -391,3 +427,7 @@ graph LR
 | L2 | Redis 分布式缓存 | 分钟级 | 90-99% |
 | L3 | CDN/Nginx | 分钟~小时 | 静态资源 95%+ |
 | DB | 数据库 | - | 兜底 |
+
+---
+
+[← 上一篇 · Go 限流、熔断与降级](Day24-Go限流熔断降级.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go 服务可观测性 →](Day26-Go可观测性.md)

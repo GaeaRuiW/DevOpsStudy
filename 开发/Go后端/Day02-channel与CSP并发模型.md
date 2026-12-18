@@ -1,15 +1,35 @@
-## channel 与 CSP 并发模型 —— 用通信代替共享内存
+# channel 与 CSP 并发模型
 
->
-> **关联主题**：[[Day01-goroutine与GMP调度]]、[[Day03-sync包与并发原语]]、[[Day04-context包]]、[[锁]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [16 Go 并发与语言基础](../../CATALOG.md#unit-16) · 第 02 课
+
+> **学习目标**　有缓冲和无缓冲 channel 分别在何时阻塞？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · CSP 哲学：Go 并发的核心思想](#s01)
+- [02 · Channel 类型：unbuffered vs buffered](#s02)
+- [03 · Channel 底层结构：hchan](#s03)
+- [04 · select 多路复用](#s04)
+- [05 · for-range 遍历 channel](#s05)
+- [06 · Channel 关闭规则](#s06)
+- [07 · 方向限定：只发 / 只收](#s07)
+- [08 · 常用并发模式](#s08)
+- [09 · Channel vs Mutex：怎么选？](#s09)
+
+</details>
+
+> **延伸阅读**　[goroutine 与 GMP 调度模型](Day01-goroutine与GMP调度.md)、[sync 包与并发原语](Day03-sync包与并发原语.md)、[context 与任务取消](Day04-context包.md)、[锁](../../基础概念/锁.md)
 
 ---
 
-### 一、CSP 哲学：Go 并发的核心思想
+<a id="s01"></a>
+
+## 01 · CSP 哲学：Go 并发的核心思想
 
 > **"Don't communicate by sharing memory; share memory by communicating."**
 
-这句话是 Go 并发设计的灵魂。传统多线程编程的做法是：多个线程访问共享变量，用 [[锁]] 保护。Go 的做法是：goroutine 之间通过 channel 发送数据，**数据的所有权随消息传递而转移**。
+这句话是 Go 并发设计的灵魂。传统多线程编程的做法是：多个线程访问共享变量，用 [锁](../../基础概念/锁.md) 保护。Go 的做法是：goroutine 之间通过 channel 发送数据，**数据的所有权随消息传递而转移**。
 
 ```mermaid
 graph LR
@@ -36,7 +56,9 @@ graph LR
 
 ---
 
-### 二、Channel 类型：unbuffered vs buffered
+<a id="s02"></a>
+
+## 02 · Channel 类型：unbuffered vs buffered
 
 ```go
 ch1 := make(chan int)    // unbuffered：容量为 0
@@ -66,7 +88,7 @@ graph LR
 | **同步语义** | **强同步**——发送和接收必须配对握手 | **异步**——发送者无需等待接收者 |
 | **典型用途** | 信号通知、goroutine 间精确同步 | 生产者-消费者、限流信号量 |
 
-#### 阻塞规则速记
+### 阻塞规则速记
 
 ```
 发送 ch <- v：
@@ -84,7 +106,9 @@ graph LR
 
 ---
 
-### 三、Channel 底层结构：hchan
+<a id="s03"></a>
+
+## 03 · Channel 底层结构：hchan
 
 channel 在 runtime 层是一个 `hchan` 结构体，核心是一个**环形缓冲区 + 互斥锁 + 等待队列**：
 
@@ -98,7 +122,7 @@ channel 在 runtime 层是一个 `hchan` 结构体，核心是一个**环形缓�
 | `sendq` | 因缓冲区满而阻塞的发送者 goroutine 队列 |
 | `recvq` | 因缓冲区空而阻塞的接收者 goroutine 队列 |
 
-#### 发送流程（ch <- v）
+### 发送流程（ch <- v）
 
 ```mermaid
 flowchart TB
@@ -117,7 +141,9 @@ flowchart TB
 
 ---
 
-### 四、select 多路复用
+<a id="s04"></a>
+
+## 04 · select 多路复用
 
 `select` 让一个 goroutine **同时等待多个 channel 操作**，哪个先就绪就执行哪个。
 
@@ -144,7 +170,9 @@ default:
 
 ---
 
-### 五、for-range 遍历 channel
+<a id="s05"></a>
+
+## 05 · for-range 遍历 channel
 
 ```go
 ch := make(chan int, 3)
@@ -166,7 +194,9 @@ for v := range ch {
 
 ---
 
-### 六、Channel 关闭规则
+<a id="s06"></a>
+
+## 06 · Channel 关闭规则
 
 | 操作 | 已关闭的 channel | nil channel |
 |------|-----------------|-------------|
@@ -181,7 +211,9 @@ for v := range ch {
 
 ---
 
-### 七、方向限定：只发 / 只收
+<a id="s07"></a>
+
+## 07 · 方向限定：只发 / 只收
 
 ```go
 func producer(ch chan<- int) {
@@ -204,9 +236,11 @@ func main() {
 
 ---
 
-### 八、常用并发模式
+<a id="s08"></a>
 
-#### 模式一：Done Channel（退出信号）
+## 08 · 常用并发模式
+
+### 模式一：Done Channel（退出信号）
 
 ```go
 func worker(done <-chan struct{}) {
@@ -229,7 +263,7 @@ func main() {
 }
 ```
 
-#### 模式二：Semaphore（信号量限流）
+### 模式二：Semaphore（信号量限流）
 
 ```go
 sem := make(chan struct{}, 3) // 最多 3 个并发
@@ -244,7 +278,7 @@ for i := 0; i < 10; i++ {
 }
 ```
 
-#### 模式三：Pipeline（流水线）
+### 模式三：Pipeline（流水线）
 
 ```go
 func gen(nums ...int) <-chan int {
@@ -278,7 +312,9 @@ func main() {
 
 ---
 
-### 九、Channel vs Mutex：怎么选？
+<a id="s09"></a>
+
+## 09 · Channel vs Mutex：怎么选？
 
 | 场景 | 推荐 | 原因 |
 |------|------|------|
@@ -287,3 +323,7 @@ func main() {
 | **通知/信号（取消、超时）** | channel / context | close 广播机制天然适合 |
 | **控制并发数** | buffered channel | 信号量模式 |
 | **等待一组任务完成** | sync.WaitGroup | 专门为此设计 |
+
+---
+
+[← 上一篇 · goroutine 与 GMP 调度模型](Day01-goroutine与GMP调度.md) · [本单元目录](../../CATALOG.md#unit-16) · [下一篇 · sync 包与并发原语 →](Day03-sync包与并发原语.md)

@@ -1,11 +1,33 @@
-## PostgreSQL 核心与 MySQL 对比
+# PostgreSQL 与 MySQL 选型
 
->
-> **关联主题**：本文是数据库系列的收官之作，串联前 11 天所有知识。MVCC 差异对比 [[Day02-事务与MVCC]]。索引类型扩展 [[Day01-索引与B+树]]。锁模型差异关联 [[Day03-锁机制]]。复制架构关联 [[Day04-高可用与分库分表]]。查询优化关联 [[Day05-慢查询优化]]。JSONB 对标 [[Day11-MongoDB文档模型与引擎]]。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 12 课
+
+> **学习目标**　从事务、索引和查询模式出发比较两种数据库。
+
+<details>
+<summary>本篇目录 · 11 节</summary>
+
+- [01 · 全景：MySQL vs PostgreSQL 一图速览](#s01)
+- [02 · 架构差异](#s02)
+- [03 · MVCC 实现差异](#s03)
+- [04 · 索引差异](#s04)
+- [05 · 数据类型差异](#s05)
+- [06 · 扩展性（Extension）](#s06)
+- [07 · WAL 与复制](#s07)
+- [08 · SQL 标准兼容性](#s08)
+- [09 · 性能对比](#s09)
+- [10 · 选型决策树](#s10)
+- [11 · 知识地图](#s11)
+
+</details>
+
+> **延伸阅读**　本文是数据库系列的收官之作，串联前 11 天所有知识。MVCC 差异对比 [MySQL 事务与 MVCC](Day02-事务与MVCC.md)。索引类型扩展 [MySQL 索引与 B+ 树](Day01-索引与B+树.md)。锁模型差异关联 [MySQL 锁与并发控制](Day03-锁机制.md)。复制架构关联 [MySQL 高可用与分库分表](Day04-高可用与分库分表.md)。查询优化关联 [MySQL 慢查询与执行计划](Day05-慢查询优化.md)。JSONB 对标 [MongoDB 文档建模与存储引擎](Day11-MongoDB文档模型与引擎.md)。
 
 ---
 
-### 零、全景：MySQL vs PostgreSQL 一图速览
+<a id="s01"></a>
+
+## 01 · 全景：MySQL vs PostgreSQL 一图速览
 
 ```mermaid
 graph TB
@@ -54,7 +76,7 @@ graph TB
     style EXT_P fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 10 维对比速查表
+### 10 维对比速查表
 
 | 对比维度 | **MySQL (InnoDB)** | **PostgreSQL** | 重要度 |
 |---------|-------------------|---------------|-----------|
@@ -71,9 +93,11 @@ graph TB
 
 ---
 
-### 一、架构差异
+<a id="s02"></a>
 
-#### 1. MySQL：插件式存储引擎 + 线程模型
+## 02 · 架构差异
+
+### MySQL：插件式存储引擎 + 线程模型
 
 MySQL 采用**分层架构**：Server 层（连接、解析、优化）+ 存储引擎层。引擎可插拔替换：
 
@@ -93,7 +117,7 @@ SHOW ENGINES;
 
 **缺点**：跨引擎事务受限；引擎间接口抽象层有性能损失；MyISAM 等旧引擎拖累生态印象。
 
-#### 2. PostgreSQL：单一引擎 + 进程模型
+### PostgreSQL：单一引擎 + 进程模型
 
 PostgreSQL 不区分存储引擎层，所有功能（MVCC、WAL、索引）**深度内建于单一引擎**：
 
@@ -114,7 +138,7 @@ postgres  backend (user=app) # 每个连接一个进程
 
 **缺点**：进程创建开销大（需要连接池如 PgBouncer）；内存占用高于线程模型。
 
-#### 3. 架构对比表
+### 架构对比表
 
 | 对比维度 | **MySQL (InnoDB)** | **PostgreSQL** |
 |---------|-------------------|---------------|
@@ -128,9 +152,11 @@ postgres  backend (user=app) # 每个连接一个进程
 
 ---
 
-### 二、MVCC 实现差异
+<a id="s03"></a>
 
-#### 1. MySQL InnoDB 的 MVCC：undo log 重构旧版本
+## 03 · MVCC 实现差异
+
+### MySQL InnoDB 的 MVCC：undo log 重构旧版本
 
 ```mermaid
 graph LR
@@ -173,7 +199,7 @@ SHOW ENGINE INNODB STATUS\G
 
 **缺点**：❌ 长事务导致 undo log 膨胀（History list length 暴涨）；回滚速度取决于 undo log 长度
 
-#### 2. PostgreSQL 的 MVCC：多版本直接存堆表
+### PostgreSQL 的 MVCC：多版本直接存堆表
 
 ```mermaid
 graph LR
@@ -238,7 +264,7 @@ SHOW autovacuum_vacuum_scale_factor;     -- 默认 0.2
 
 **缺点**：❌ 表膨胀（死元组占据磁盘空间）；VACUUM 消耗 CPU 和 I/O；VACUUM FULL 需要锁表
 
-#### 3. MVCC 详细对比表
+### MVCC 详细对比表
 
 | 对比维度 | **MySQL InnoDB** | **PostgreSQL** |
 |---------|-----------------|---------------|
@@ -255,9 +281,11 @@ SHOW autovacuum_vacuum_scale_factor;     -- 默认 0.2
 
 ---
 
-### 三、索引差异
+<a id="s04"></a>
 
-#### 1. 共同支持：B-Tree 索引
+## 04 · 索引差异
+
+### 共同支持：B-Tree 索引
 
 MySQL 和 PostgreSQL 都以 **B-Tree** 作为默认索引结构，支持等值查询和范围查询。
 
@@ -267,7 +295,7 @@ CREATE INDEX idx_name ON users (name);
 CREATE UNIQUE INDEX idx_email ON users (email);
 ```
 
-#### 2. PostgreSQL 独有索引类型
+### PostgreSQL 独有索引类型
 
 ```mermaid
 graph TB
@@ -325,7 +353,7 @@ CREATE INDEX idx_ip ON access_log USING spgist (client_ip inet_ops);
 CREATE INDEX idx_session ON sessions USING hash (session_id);
 ```
 
-#### 3. PostgreSQL 高级索引特性
+### PostgreSQL 高级索引特性
 
 ```sql
 -- 部分索引 (Partial Index)：只索引满足条件的行
@@ -343,7 +371,7 @@ CREATE INDEX idx_order_user ON orders (user_id) INCLUDE (total_amount, status);
 -- 查询 user_id + total_amount + status 时无需回表
 ```
 
-#### 4. 索引对比表
+### 索引对比表
 
 | 索引类型 | **MySQL** | **PostgreSQL** | 典型场景 |
 |---------|----------|---------------|---------|
@@ -360,9 +388,11 @@ CREATE INDEX idx_order_user ON orders (user_id) INCLUDE (total_amount, status);
 
 ---
 
-### 四、数据类型差异
+<a id="s05"></a>
 
-#### 1. PostgreSQL 强大的原生类型
+## 05 · 数据类型差异
+
+### PostgreSQL 强大的原生类型
 
 ```sql
 -- JSONB：二进制 JSON，支持 GIN 索引，替代部分 MongoDB 场景
@@ -430,7 +460,7 @@ CREATE TABLE customers (
 );
 ```
 
-#### 2. 数据类型对比表
+### 数据类型对比表
 
 | 数据类型 | **MySQL** | **PostgreSQL** | 差异说明 |
 |---------|----------|---------------|---------|
@@ -446,9 +476,11 @@ CREATE TABLE customers (
 
 ---
 
-### 五、扩展性（Extension）
+<a id="s06"></a>
 
-#### 1. PostgreSQL 的杀手锏：CREATE EXTENSION
+## 06 · 扩展性（Extension）
+
+### PostgreSQL 的杀手锏：CREATE EXTENSION
 
 PostgreSQL 的 Extension 机制允许**在不修改核心代码的前提下**添加数据类型、索引方法、函数、操作符，甚至全新的存储引擎。
 
@@ -466,7 +498,7 @@ SELECT * FROM pg_extension;
 SELECT * FROM pg_available_extensions WHERE name LIKE 'pg%';
 ```
 
-#### 2. 常用扩展详解
+### 常用扩展详解
 
 | 扩展 | 功能 | 场景 | 价值 |
 |-----|------|------|---------|
@@ -510,7 +542,7 @@ CREATE FOREIGN TABLE mysql_users (
 -- 现在可以直接 SELECT * FROM mysql_users JOIN pg_orders ON ...
 ```
 
-#### 3. MySQL 为什么没有类似机制
+### MySQL 为什么没有类似机制
 
 MySQL 的扩展方式是**存储引擎插件**和 **UDF（用户自定义函数）**，但：
 
@@ -521,9 +553,11 @@ MySQL 的扩展方式是**存储引擎插件**和 **UDF（用户自定义函数�
 
 ---
 
-### 六、WAL 与复制
+<a id="s07"></a>
 
-#### 1. 日志架构对比
+## 07 · WAL 与复制
+
+### 日志架构对比
 
 ```mermaid
 graph TB
@@ -566,7 +600,7 @@ graph TB
 | 崩溃恢复 | redo log | WAL |
 | 架构复杂度 | ⚠️ 两套日志协调复杂 | ✅ 单一日志简洁 |
 
-#### 2. PostgreSQL 复制类型
+### PostgreSQL 复制类型
 
 ```sql
 -- 流复制 (Streaming Replication)：物理复制，字节级
@@ -594,7 +628,7 @@ CREATE SUBSCRIPTION my_sub
 -- 4. 支持双向复制（BDR 扩展）
 ```
 
-#### 3. 逻辑解码：CDC 场景
+### 逻辑解码：CDC 场景
 
 ```yaml
 # Debezium + PostgreSQL 逻辑解码 → Kafka CDC
@@ -616,9 +650,11 @@ services:
 
 ---
 
-### 七、SQL 标准兼容性
+<a id="s08"></a>
 
-#### 1. PostgreSQL：高度兼容 SQL 标准
+## 08 · SQL 标准兼容性
+
+### PostgreSQL：高度兼容 SQL 标准
 
 ```sql
 -- CTE 递归查询：组织架构树（MySQL 8.0+ 也支持）
@@ -661,7 +697,7 @@ SELECT department, name, salary,
 FROM employees;
 ```
 
-#### 2. SQL 兼容性对比
+### SQL 兼容性对比
 
 | SQL 特性 | **MySQL** | **PostgreSQL** | 说明 |
 |---------|----------|---------------|------|
@@ -678,9 +714,11 @@ FROM employees;
 
 ---
 
-### 八、性能对比
+<a id="s09"></a>
 
-#### 1. 不同场景的性能特征
+## 09 · 性能对比
+
+### 不同场景的性能特征
 
 | 场景 | **MySQL 表现** | **PostgreSQL 表现** | 原因分析 |
 |------|--------------|-------------------|---------|
@@ -693,7 +731,7 @@ FROM employees;
 | 地理查询 | ⚠️ 有限 | ✅ **PostGIS** | PostGIS 是行业标准 |
 | 写入吞吐 | ✅ 高 | ⚠️ 死元组开销 | PG 的 UPDATE 产生新行 |
 
-#### 2. JOIN 算法对比
+### JOIN 算法对比
 
 ```sql
 -- MySQL (InnoDB) 的 JOIN 算法
@@ -715,7 +753,7 @@ WHERE o.created_at > '2024-01-01'
 ORDER BY o.created_at DESC;
 ```
 
-#### 3. 并行查询
+### 并行查询
 
 ```sql
 -- PostgreSQL 并行查询 (PG 9.6+)
@@ -735,7 +773,9 @@ GROUP BY department;
 
 ---
 
-### 九、选型决策树
+<a id="s10"></a>
+
+## 10 · 选型决策树
 
 ```mermaid
 graph TD
@@ -765,7 +805,7 @@ graph TD
     style Q5 fill:#d6eaf8,stroke:#2980b9
 ```
 
-#### 场景推荐表
+### 场景推荐表
 
 | 业务场景 | 推荐 | 理由 |
 |---------|------|------|
@@ -781,17 +821,23 @@ graph TD
 
 ---
 
-### 知识地图
+<a id="s11"></a>
+
+## 11 · 知识地图
 
 | 本文主题 | 关联知识点 | 关联笔记 | 关系说明 |
 |---------|----------|---------|---------|
-| MVCC 对比 | undo log 版本链 vs 死元组 | [[Day02-事务与MVCC]] | MySQL MVCC 的 Read View 可见性算法在事务篇详解 |
-| 索引类型 | B-Tree / GIN / GiST / BRIN | [[Day01-索引与B+树]] | B-Tree 原理通用，PG 额外支持多种索引类型 |
-| 锁模型差异 | 行锁、Gap Lock、Advisory Lock | [[Day03-锁机制]] | PG 有 Advisory Lock（应用级锁），MySQL 有 Next-Key Lock |
-| 复制架构 | WAL 流复制 vs binlog 主从 | [[Day04-高可用与分库分表]] | 复制是高可用的基础，PG 单一 WAL 架构更简洁 |
-| 查询优化 | 优化器、JOIN 算法、并行查询 | [[Day05-慢查询优化]] | PG 优化器更智能，EXPLAIN 输出信息更丰富 |
-| JSONB 对比 | 文档模型、嵌套查询 | [[Day11-MongoDB文档模型与引擎]] | PG JSONB 可部分替代 MongoDB，但定位不同 |
-| 分布式扩展 | Citus / Vitess / ShardingSphere | [[Day04-高可用与分库分表]] | 两者都有分布式方案，路径不同 |
-| VACUUM 机制 | 死元组、表膨胀、xid wraparound | [[Day02-事务与MVCC]] | VACUUM 是 PG MVCC 的必要配套机制 |
-| Extension 生态 | PostGIS / pgvector / TimescaleDB | [[Day01-索引与B+树]] | 扩展通常自带新索引类型 |
-| WAL 与 CDC | 逻辑解码、Debezium | [[Day04-高可用与分库分表]] | 逻辑解码是 PG 做 CDC 的核心能力 |
+| MVCC 对比 | undo log 版本链 vs 死元组 | [MySQL 事务与 MVCC](Day02-事务与MVCC.md) | MySQL MVCC 的 Read View 可见性算法在事务篇详解 |
+| 索引类型 | B-Tree / GIN / GiST / BRIN | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | B-Tree 原理通用，PG 额外支持多种索引类型 |
+| 锁模型差异 | 行锁、Gap Lock、Advisory Lock | [MySQL 锁与并发控制](Day03-锁机制.md) | PG 有 Advisory Lock（应用级锁），MySQL 有 Next-Key Lock |
+| 复制架构 | WAL 流复制 vs binlog 主从 | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) | 复制是高可用的基础，PG 单一 WAL 架构更简洁 |
+| 查询优化 | 优化器、JOIN 算法、并行查询 | [MySQL 慢查询与执行计划](Day05-慢查询优化.md) | PG 优化器更智能，EXPLAIN 输出信息更丰富 |
+| JSONB 对比 | 文档模型、嵌套查询 | [MongoDB 文档建模与存储引擎](Day11-MongoDB文档模型与引擎.md) | PG JSONB 可部分替代 MongoDB，但定位不同 |
+| 分布式扩展 | Citus / Vitess / ShardingSphere | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) | 两者都有分布式方案，路径不同 |
+| VACUUM 机制 | 死元组、表膨胀、xid wraparound | [MySQL 事务与 MVCC](Day02-事务与MVCC.md) | VACUUM 是 PG MVCC 的必要配套机制 |
+| Extension 生态 | PostGIS / pgvector / TimescaleDB | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | 扩展通常自带新索引类型 |
+| WAL 与 CDC | 逻辑解码、Debezium | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) | 逻辑解码是 PG 做 CDC 的核心能力 |
+
+---
+
+[← 上一篇 · MongoDB 文档建模与存储引擎](Day11-MongoDB文档模型与引擎.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · CAP 与 BASE 一致性模型 →](../分布式系统/CAP与BASE.md)

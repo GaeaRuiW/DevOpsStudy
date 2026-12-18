@@ -1,11 +1,32 @@
-## 千卡 AI 训练集群调度 —— 打破 K8s 原生死穴
+# 大规模 GPU 训练集群调度
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [22 AI 基础设施与平台设计](../../CATALOG.md#unit-22) · 第 09 课
+
+> **学习目标**　多卡任务必须同时启动时，如何避免资源被部分占用？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · AI 训练底座四层架构](#s01)
+- [02 · 原生 K8s 的灾难现场](#s02)
+- [03 · 瓶颈深度分析](#s03)
+- [04 · 优化方案](#s04)
+- [05 · Volcano vs Kueue vs YuniKorn 选型](#s05)
+- [06 · 完整数据流：从提交到完成](#s06)
+- [07 · K8s / DevOps / SRE 视角](#s07)
+- [08 · 与推理平台的对比](#s08)
+- [09 · 课后作业（2 小时闭环）](#s09)
+
+</details>
 
 > **关键词**：原生 K8s 死锁 / All-or-Nothing / Gang Scheduling（Volcano / PodGroup）/ 拓扑感知（交换机 + NUMA）/ Checkpoint 断点续训
-> **前置知识**：[[控制循环与调度]]（Day 14）、[[Scheduler打分机制]]、[[Device Plugin]]、[[RDMA与RoCEv2]]、[[大模型推理平台]]（Day 43）
+> **前置知识**：[控制循环与调度](../kubernetes/控制循环与调度.md)（06.11）、[Scheduler打分机制](../kubernetes/Scheduler打分机制.md)、[Device Plugin](../kubernetes/Device%20Plugin.md)、[RDMA与RoCEv2](../网络/RDMA与RoCEv2.md)、[大模型推理平台](大模型推理平台.md)（22.08）
 
 ---
 
-### 一、AI 训练底座四层架构
+<a id="s01"></a>
+
+## 01 · AI 训练底座四层架构
 
 千卡集群绝不是简单的机器堆叠——从任务编排到物理网络，每一层都需要专门设计。
 
@@ -52,16 +73,18 @@ graph TB
 |------|---------|-----------|---------|
 | **任务编排** | Deployment / Job | PyTorchJob / MPIJob + Kueue 队列 | 训练任务有 Master-Worker 拓扑 |
 | **调度器** | kube-scheduler（逐 Pod） | Volcano / Kueue（Gang 全局） | All-or-Nothing 防死锁 |
-| **网络** | Flannel / Calico（TCP） | [[RDMA与RoCEv2\|RDMA / RoCEv2]]（400 Gbps） | GPU 间通信必须绕过内核 |
+| **网络** | Flannel / Calico（TCP） | [RDMA / RoCEv2](../网络/RDMA与RoCEv2.md)（400 Gbps） | GPU 间通信必须绕过内核 |
 | **存储** | 普通 PVC | 并行文件系统（CSI） | Checkpoint 高吞吐写入 |
 
-> **与推理的本质差异**：[[大模型推理平台]]是**在线服务**（低延迟、流式响应）；训练是**离线批处理**（高吞吐、强同步、小时~月级运行）。调度哲学完全不同。
+> **与推理的本质差异**：[大模型推理平台](大模型推理平台.md)是**在线服务**（低延迟、流式响应）；训练是**离线批处理**（高吞吐、强同步、小时~月级运行）。调度哲学完全不同。
 
 ---
 
-### 二、原生 K8s 的灾难现场
+<a id="s02"></a>
 
-#### 死锁复现：100 卡训练任务 vs 99 张空闲卡
+## 02 · 原生 K8s 的灾难现场
+
+### 死锁复现：100 卡训练任务 vs 99 张空闲卡
 
 ```mermaid
 sequenceDiagram
@@ -87,7 +110,7 @@ sequenceDiagram
 
 **为什么原生调度器会这样？**
 
-原生 [[控制循环与调度|kube-scheduler]] 的核心哲学是"**逐个 Pod 独立调度**"——它看的是单个 Pod 的 requests，从不关心"这 100 个 Pod 属于同一个任务、必须同时就绪"。这个设计完美适配微服务（每个 Pod 独立工作），但对 AI 分布式训练（NCCL 强同步）来说是致命缺陷。
+原生 [kube-scheduler](../kubernetes/控制循环与调度.md) 的核心哲学是"**逐个 Pod 独立调度**"——它看的是单个 Pod 的 requests，从不关心"这 100 个 Pod 属于同一个任务、必须同时就绪"。这个设计完美适配微服务（每个 Pod 独立工作），但对 AI 分布式训练（NCCL 强同步）来说是致命缺陷。
 
 | 维度 | 微服务 | AI 分布式训练 |
 |------|-------|-------------|
@@ -98,9 +121,11 @@ sequenceDiagram
 
 ---
 
-### 三、瓶颈深度分析
+<a id="s03"></a>
 
-#### 瓶颈 1：调度死锁（All-or-Nothing 缺失）
+## 03 · 瓶颈深度分析
+
+### 瓶颈 1：调度死锁（All-or-Nothing 缺失）
 
 ```mermaid
 graph LR
@@ -118,7 +143,7 @@ graph LR
     style DEADLOCK fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 瓶颈 2：网络木桶效应（拓扑盲区）
+### 瓶颈 2：网络木桶效应（拓扑盲区）
 
 ```
 千卡集群物理拓扑：
@@ -150,7 +175,7 @@ graph LR
 | **跨 Spine RDMA** | ~50μs | 受限上行链路 | 不同机柜（灾难！） |
 | **跨 DC TCP** | ~1ms | 10 Gbps | 不同数据中心（不可能训练） |
 
-#### 瓶颈 3：硬件故障率 100%（千卡月级训练必遇）
+### 瓶颈 3：硬件故障率 100%（千卡月级训练必遇）
 
 | 故障类型 | 频率（千卡/月） | 影响 |
 |---------|--------------|------|
@@ -164,9 +189,11 @@ graph LR
 
 ---
 
-### 四、优化方案
+<a id="s04"></a>
 
-#### 优化 1：Gang Scheduling（帮派调度 / 全有或全无）
+## 04 · 优化方案
+
+### 优化 1：Gang Scheduling（帮派调度 / 全有或全无）
 
 ```mermaid
 graph TB
@@ -243,7 +270,7 @@ graph LR
 | **Reclaim** | 回收队列超配的资源给其他队列 | 多租户公平共享 |
 | **Backfill** | 碎片 GPU 塞小任务 | 提升整体利用率 |
 
-#### 优化 2：Topology-Aware Scheduling（拓扑感知）
+### 优化 2：Topology-Aware Scheduling（拓扑感知）
 
 **集群级：交换机亲和性**
 
@@ -318,9 +345,9 @@ topologyManagerScope: "pod"                 # Pod 维度
 |---------|---------|------|
 | **机内 NUMA** | Topology Manager `single-numa-node` | GPU↔NIC 同 NUMA，延迟 -50% |
 | **同机柜 ToR** | Volcano `topologyKey: rack` | 避免跨 Spine 通信，带宽 +3~5× |
-| **跨机柜** | 尽量避免；若不可避免则用 [[RDMA与RoCEv2\|RoCEv2]] + ECN/PFC 无损网络 | 保证不丢包 |
+| **跨机柜** | 尽量避免；若不可避免则用 [RoCEv2](../网络/RDMA与RoCEv2.md) + ECN/PFC 无损网络 | 保证不丢包 |
 
-#### 优化 3：Checkpoint 断点续训（容错铁律）
+### 优化 3：Checkpoint 断点续训（容错铁律）
 
 ```mermaid
 sequenceDiagram
@@ -391,7 +418,9 @@ def load_checkpoint(model, optimizer, path):
 
 ---
 
-### 五、Volcano vs Kueue vs YuniKorn 选型
+<a id="s05"></a>
+
+## 05 · Volcano vs Kueue vs YuniKorn 选型
 
 | 维度 | Volcano | Kueue | YuniKorn |
 |------|---------|-------|----------|
@@ -408,7 +437,9 @@ def load_checkpoint(model, optimizer, path):
 
 ---
 
-### 六、完整数据流：从提交到完成
+<a id="s06"></a>
+
+## 06 · 完整数据流：从提交到完成
 
 ```mermaid
 graph TB
@@ -447,25 +478,29 @@ graph TB
 
 ---
 
-### 七、K8s / DevOps / SRE 视角
+<a id="s07"></a>
+
+## 07 · K8s / DevOps / SRE 视角
 
 | 维度 | 实战动作 |
 |------|---------|
 | **节点管理** | GPU 节点 Taint + Label（rack/topology/gpu-model）；NFD 自动发现硬件特征 |
 | **调度器部署** | Volcano 以 Deployment 部署；配置 Queue 和 PodGroup CRD |
-| **网络** | RDMA 网络独立物理平面；[[Device Plugin]] 暴露 RDMA 设备；PFC/ECN 无损网络配置 |
+| **网络** | RDMA 网络独立物理平面；[Device Plugin](../kubernetes/Device%20Plugin.md) 暴露 RDMA 设备；PFC/ECN 无损网络配置 |
 | **存储** | CSI 挂载并行文件系统；Checkpoint 目录 ReadWriteMany；数据集预加载 |
 | **监控** | DCGM Exporter 监控 GPU 健康（Xid/ECC/温度）；NCCL 通信延迟监控；Volcano 队列指标 |
 | **故障演练** | 注入 GPU 故障 → 验证 Checkpoint 恢复流程；模拟节点宕机 → 验证 Gang 重调度 |
 | **成本优化** | Backfill 碎片 GPU 跑小任务；夜间空闲时段自动提交低优先级训练；Spot 实例跑评估任务 |
 
-> **训练可观测**：GPU 指标采集、MFU 监控与 XID 故障自愈见 [[DCGM与GPU可观测]]。
+> **训练可观测**：GPU 指标采集、MFU 监控与 XID 故障自愈见 [DCGM与GPU可观测](../可观测性/DCGM与GPU可观测.md)。
 
 ---
 
-### 八、与推理平台的对比
+<a id="s08"></a>
 
-| 维度 | [[大模型推理平台\|推理平台]]（Day 43） | 训练集群（Day 44） |
+## 08 · 与推理平台的对比
+
+| 维度 | [推理平台](大模型推理平台.md)（22.08） | 训练集群（22.09） |
 |------|------------------------------|------------------|
 | **工作负载** | 在线服务（7×24 常驻） | 离线批处理（小时~月） |
 | **调度粒度** | 单 Pod（独立服务请求） | PodGroup（Gang 全有或全无） |
@@ -478,7 +513,9 @@ graph TB
 
 ---
 
-### 课后作业（2 小时闭环）
+<a id="s09"></a>
+
+## 09 · 课后作业（2 小时闭环）
 
 **30 分钟画图（千卡集群死锁与解法推演）**：
 - 左边画反面教材：需要 4 Pod 的任务 vs 只有 3 个空位 → 3 个 Pod 上去空转 → 大红叉 + 时钟 → "资源死锁，GPU 0% 浪费！"
@@ -491,3 +528,7 @@ graph TB
 
 **20 分钟写总结（笔记归档）**：
 - 核心关键词：原生 K8s 死锁 / All-or-Nothing / Gang Scheduling (Volcano/PodGroup) / 拓扑感知 (交换机+NUMA) / Checkpoint 断点续训
+
+---
+
+[← 上一篇 · 多模型推理平台设计](大模型推理平台.md) · [本单元目录](../../CATALOG.md#unit-22) · [选择下一条路线 →](../../README.md)

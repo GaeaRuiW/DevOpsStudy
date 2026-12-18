@@ -1,10 +1,31 @@
-## Ansible 自动化运维 —— 架构原理 / 生产场景 / 企业级扩展 / 测试与调优
+# Ansible 自动化配置管理
 
-> **关联主题**：[[Terraform与IaC工程化]] · [[DevOps脚本自动化实战]] · [[安全治理与合规]] · [[Kubernetes生产排障Runbook]] · [[CICD]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [12 云基础设施与自动化](../../CATALOG.md#unit-12) · 第 04 课
+
+> **学习目标**　同一个 Playbook 连续执行两次，如何判断任务是否幂等？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · Ansible 架构与核心定位](#s02)
+- [03 · Inventory 与动态 Inventory](#s03)
+- [04 · Playbook / Module / Handler / 变量与模板](#s04)
+- [05 · Role / Collection 工程化](#s05)
+- [06 · 幂等性原理与生产批量操作](#s06)
+- [07 · Vault / Tower / Molecule / 性能优化](#s07)
+- [08 · 常见坑与避坑指南](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[Terraform与IaC工程化](Terraform与IaC工程化.md) · [DevOps脚本自动化实战](DevOps脚本自动化实战.md) · [安全治理与合规](../CICD/安全治理与合规.md) · [Kubernetes生产排障Runbook](../kubernetes/Kubernetes生产排障Runbook.md) · [CICD](../CICD/DAG流水线与质量门禁.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -68,7 +89,9 @@ graph TB
 
 ---
 
-### 一、Ansible 架构与核心定位
+<a id="s02"></a>
+
+## 02 · Ansible 架构与核心定位
 
 Ansible 是 **agentless 的配置管理和自动化运维工具**，通过 SSH 将期望状态推送到目标机器。
 
@@ -95,9 +118,11 @@ Collection → 把 Role/Module/Plugin 打包分发
 
 ---
 
-### 二、Inventory 与动态 Inventory
+<a id="s03"></a>
 
-#### 2.1 静态 Inventory
+## 03 · Inventory 与动态 Inventory
+
+### 静态 Inventory
 
 ```ini
 [web]
@@ -116,7 +141,7 @@ env=production
 ntp_server=ntp.example.com
 ```
 
-#### 2.2 动态 Inventory — 生产必备
+### 动态 Inventory — 生产必备
 
 静态 Inventory 无法跟踪云上弹性伸缩的实例。动态 Inventory 通过 **插件或脚本** 实时查询 CMDB/云 API。
 
@@ -157,9 +182,11 @@ cache_timeout: 300
 
 ---
 
-### 三、Playbook / Module / Handler / 变量与模板
+<a id="s04"></a>
 
-#### 3.1 Playbook 执行流程
+## 04 · Playbook / Module / Handler / 变量与模板
+
+### Playbook 执行流程
 
 ```mermaid
 graph LR
@@ -206,7 +233,7 @@ graph LR
         state: reloaded
 ```
 
-#### 3.2 Module — 幂等性的来源
+### Module — 幂等性的来源
 
 | Module | 用途 | 幂等行为 |
 |--------|------|----------|
@@ -220,11 +247,11 @@ graph LR
 | `file` | 目录/权限/软链接 | 状态一致则 ok |
 | `shell` / `command` | 执行命令 | ❌ 默认不幂等，需 `creates`/`changed_when` |
 
-#### 3.3 Handler — 只在变更时执行
+### Handler — 只在变更时执行
 
 > 🔑 配置没变化 → 不重启；多个 task notify 同一个 handler → play 结束时只执行一次。这是 Ansible 比 Shell 更安全的核心。
 
-#### 3.4 变量优先级（由低到高）
+### 变量优先级（由低到高）
 
 | 优先级 | 来源 | 说明 |
 |--------|------|------|
@@ -238,7 +265,7 @@ graph LR
 
 > ⚠️ 生产建议：变量带 **role 前缀**（如 `node_exporter_version`），避免跨 role 命名冲突。环境差异放 `group_vars`，不要复制 playbook。
 
-#### 3.5 Jinja2 模板示例
+### Jinja2 模板示例
 
 ```jinja2
 {# templates/nginx.conf.j2 #}
@@ -261,9 +288,11 @@ server {
 
 ---
 
-### 四、Role / Collection 工程化
+<a id="s05"></a>
 
-#### 4.1 Role 目录结构
+## 05 · Role / Collection 工程化
+
+### Role 目录结构
 
 ```text
 roles/
@@ -283,7 +312,7 @@ roles/
 
 > 🔑 Playbook 适合表达一次编排，Role 适合沉淀成团队可复用的标准运维能力。
 
-#### 4.2 Collection — 现代 Ansible 的分发单元
+### Collection — 现代 Ansible 的分发单元
 
 从 Ansible 2.10 起，核心引擎（**ansible-core**）与模块/插件（**Collection**）解耦。
 
@@ -309,9 +338,11 @@ ansible-navigator run site.yml -i inventory/ --eei my-custom-ee:latest
 
 ---
 
-### 五、幂等性原理与生产批量操作
+<a id="s06"></a>
 
-#### 5.1 幂等性
+## 06 · 幂等性原理与生产批量操作
+
+### 幂等性
 
 **好的写法 — Module 自带幂等**：
 
@@ -350,7 +381,7 @@ ansible-navigator run site.yml -i inventory/ --eei my-custom-ee:latest
   failed_when: app_status.rc not in [0, 3]
 ```
 
-#### 5.2 控制 Blast Radius
+### 控制 Blast Radius
 
 | 参数 | 作用 | 示例 |
 |------|------|------|
@@ -396,7 +427,7 @@ ansible-navigator run site.yml -i inventory/ --eei my-custom-ee:latest
         state: restarted
 ```
 
-#### 5.3 场景一：批量安装 node_exporter
+### 场景一：批量安装 node_exporter
 
 ```yaml
 - name: Install node exporter
@@ -410,7 +441,7 @@ ansible-navigator run site.yml -i inventory/ --eei my-custom-ee:latest
 # Role 内部：创建 user → 下发 binary → 渲染 systemd unit → daemon-reload → 启动
 ```
 
-#### 5.4 场景二：K8s 节点滚动维护
+### 场景二：K8s 节点滚动维护
 
 ```yaml
 - name: Rolling maintain K8s workers
@@ -444,15 +475,17 @@ ansible-navigator run site.yml -i inventory/ --eei my-custom-ee:latest
 
 > ⚠️ 生产补充：drain 前检查 PDB、每次只维护一个 AZ 的少量节点、出错立即停止。
 
-#### 5.5 场景三：批量更新证书
+### 场景三：批量更新证书
 
 关键流程：**验证新证书 → 分批下发（key `0600`）→ `nginx -t` 自检 → reload → `openssl s_client` 验证 → 失败停止**。
 
 ---
 
-### 六、Vault / Tower / Molecule / 性能优化
+<a id="s07"></a>
 
-#### 6.1 Ansible Vault 与 Secret 管理
+## 07 · Vault / Tower / Molecule / 性能优化
+
+### Ansible Vault 与 Secret 管理
 
 ```bash
 ansible-vault encrypt group_vars/prod/secrets.yml
@@ -468,7 +501,7 @@ ansible-playbook site.yml --vault-password-file ~/.vault_pass
 
 > 🔑 生产最佳实践：CI/CD 通过 Secret Manager 注入 vault password；用 `ansible.builtin.lookup` 运行时从 HashiCorp Vault 读取；`no_log: true` 防止敏感信息出现在日志。
 
-#### 6.2 Ansible Tower/AWX 企业级
+### Ansible Tower/AWX 企业级
 
 **为什么需要 Tower/AWX？**
 
@@ -503,7 +536,7 @@ curl -X POST https://tower.example.com/api/v2/job_templates/42/launch/ \
 
 > 🔑 Tower/AWX 的核心价值：把"SSH 到跳板机手动跑 ansible-playbook"变成 **可审计、可授权、可调度、可集成** 的标准化执行平台。
 
-#### 6.3 Molecule 测试
+### Molecule 测试
 
 **测试生命周期**：
 
@@ -579,7 +612,7 @@ def test_node_exporter_user(host):
 
 > ✅ CI 集成流水线：`ansible-lint → molecule test → deploy`，确保每次 Role 变更都经过测试。
 
-#### 6.4 大规模性能优化
+### 大规模性能优化
 
 **性能参数速查表**：
 
@@ -644,9 +677,11 @@ strategy = mitogen_linear
 
 ---
 
-### 七、常见坑与避坑指南
+<a id="s08"></a>
 
-#### ❌ 坑 1：滥用 shell
+## 08 · 常见坑与避坑指南
+
+### ❌ 坑 1：滥用 shell
 
 ```yaml
 shell: echo xxx >> config    # 不幂等、不可 diff、难判断 changed
@@ -654,7 +689,7 @@ shell: echo xxx >> config    # 不幂等、不可 diff、难判断 changed
 
 ✅ 优先用 `template` / `lineinfile` / `blockinfile` / `sysctl` / `systemd`。
 
-#### ❌ 坑 2：不控制批次
+### ❌ 坑 2：不控制批次
 
 ```yaml
 hosts: all    # 然后直接 restart，全站中断
@@ -662,7 +697,7 @@ hosts: all    # 然后直接 restart，全站中断
 
 ✅ 加 `serial: 1` + `max_fail_percentage: 0`。
 
-#### ❌ 坑 3：不做 dry-run
+### ❌ 坑 3：不做 dry-run
 
 ```bash
 ansible-playbook site.yml --check --diff --limit web-01
@@ -670,15 +705,15 @@ ansible-playbook site.yml --check --diff --limit web-01
 
 > ⚠️ 不是所有 module 都完美支持 check mode，但仍是 review 的重要手段。
 
-#### ❌ 坑 4：模板导致无意义 changed
+### ❌ 坑 4：模板导致无意义 changed
 
 模板含时间戳/随机值 → 每次渲染都 changed → 每次都触发 restart。模板内容必须 **确定性**。
 
-#### ❌ 坑 5：变量优先级混乱
+### ❌ 坑 5：变量优先级混乱
 
 同名变量在 `group_vars`、`host_vars`、`role defaults`、`extra-vars` 多处定义 → 行为不可预测。✅ 变量命名加 role 前缀。
 
-#### ❌ 坑 6：忽略 ansible-lint
+### ❌ 坑 6：忽略 ansible-lint
 
 ```bash
 ansible-lint roles/ playbooks/
@@ -686,29 +721,31 @@ ansible-lint roles/ playbooks/
 
 常见检查项：FQCN 模块名、`no_log` 遗漏、`command` 代替 module、`become` 范围过大。
 
-### 十、知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 ```text
 Ansible 自动化运维
 ├── 架构基础
-│   ├── Agentless / SSH Push → [[Linux网络与系统排障]]
+│   ├── Agentless / SSH Push → Linux网络与系统排障
 │   ├── 控制机 → Managed Nodes
 │   └── ansible-core vs ansible → Collection 体系
 ├── 核心概念
-│   ├── Inventory（静态 + 动态） → [[Terraform与IaC工程化]]
+│   ├── Inventory（静态 + 动态） → Terraform与IaC工程化
 │   ├── Playbook / Task / Handler
-│   ├── Module（幂等性来源） → [[幂等性]]
+│   ├── Module（幂等性来源） → 幂等性
 │   ├── Role / Collection / Galaxy
 │   └── 变量体系 / Jinja2 模板
 ├── 生产实践
 │   ├── 批量操作（serial / max_fail_percentage）
 │   ├── 场景：node_exporter / K8s 节点维护 / 证书更新
-│   ├── Vault / Secret 管理 → [[安全治理与合规]]
+│   ├── Vault / Secret 管理 → 安全治理与合规
 │   └── 常见坑与避坑
 ├── 企业级扩展
 │   ├── Tower / AWX（RBAC / 审计 / 调度 / API）
 │   ├── Execution Environment → ansible-navigator
-│   └── 与 CI/CD 集成 → [[CICD]]
+│   └── 与 CI/CD 集成 → CICD
 ├── 测试体系
 │   ├── Molecule（create/converge/verify/destroy）
 │   ├── Testinfra 断言
@@ -719,8 +756,12 @@ Ansible 自动化运维
 │   ├── Mitogen 加速
 │   └── async / poll 异步任务
 └── 工具分工
-    ├── Terraform → 云资源 → [[Terraform与IaC工程化]]
-    ├── Ansible → 机器内部 → [[DevOps脚本自动化实战]]
-    ├── K8s → 容器应用 → [[Kubernetes生产排障Runbook]]
-    └── ArgoCD → GitOps → [[CICD]]
+    ├── Terraform → 云资源 → Terraform与IaC工程化
+    ├── Ansible → 机器内部 → DevOps脚本自动化实战
+    ├── K8s → 容器应用 → Kubernetes生产排障Runbook
+    └── ArgoCD → GitOps → CICD
 ```
+
+---
+
+[← 上一篇 · Terraform 状态与多环境管理](Terraform与IaC工程化.md) · [本单元目录](../../CATALOG.md#unit-12) · [下一篇 · 云资源用量与成本优化 →](成本优化与资源管理.md)

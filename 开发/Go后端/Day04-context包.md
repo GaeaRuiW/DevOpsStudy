@@ -1,11 +1,31 @@
-## context 包 —— goroutine 生命周期的统一控制器
+# context 与任务取消
 
->
-> **关联主题**：[[Day01-goroutine与GMP调度]]、[[Day02-channel与CSP并发模型]]、[[熔断与降级]]、[[Day03-sync包与并发原语]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [16 Go 并发与语言基础](../../CATALOG.md#unit-16) · 第 04 课
+
+> **学习目标**　上游请求取消后，如何让下游 goroutine 及时退出？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 为什么需要 context？](#s01)
+- [02 · Context 接口](#s02)
+- [03 · 四个构造函数](#s03)
+- [04 · Context 树与取消传播](#s04)
+- [05 · 代码示例：取消传播](#s05)
+- [06 · 代码示例：超时控制](#s06)
+- [07 · context.WithValue：请求作用域值传递](#s07)
+- [08 · Context 使用规范](#s08)
+- [09 · 超时传播的实际链路](#s09)
+
+</details>
+
+> **延伸阅读**　[goroutine 与 GMP 调度模型](Day01-goroutine与GMP调度.md)、[channel 与 CSP 并发模型](Day02-channel与CSP并发模型.md)、[熔断与降级](../分布式系统/熔断与降级.md)、[sync 包与并发原语](Day03-sync包与并发原语.md)
 
 ---
 
-### 一、为什么需要 context？
+<a id="s01"></a>
+
+## 01 · 为什么需要 context？
 
 一个 HTTP 请求进来，可能会启动多个 goroutine。如果客户端断开了连接，这些 goroutine 应该**全部停止**。
 
@@ -29,7 +49,9 @@ graph TB
 
 ---
 
-### 二、Context 接口
+<a id="s02"></a>
+
+## 02 · Context 接口
 
 ```go
 type Context interface {
@@ -49,7 +71,9 @@ type Context interface {
 
 ---
 
-### 三、四个构造函数
+<a id="s03"></a>
+
+## 03 · 四个构造函数
 
 ```mermaid
 graph TB
@@ -67,11 +91,13 @@ graph TB
 
 ---
 
-### 四、Context 树与取消传播
+<a id="s04"></a>
+
+## 04 · Context 树与取消传播
 
 context 构成一棵树——parent 取消时，所有子孙自动取消：
 
-#### 内部实现：cancelCtx
+### 内部实现：cancelCtx
 
 ```go
 type cancelCtx struct {
@@ -90,7 +116,9 @@ type cancelCtx struct {
 
 ---
 
-### 五、代码示例：取消传播
+<a id="s05"></a>
+
+## 05 · 代码示例：取消传播
 
 ```go
 func main() {
@@ -122,7 +150,9 @@ func worker(ctx context.Context, name string) {
 
 ---
 
-### 六、代码示例：超时控制
+<a id="s06"></a>
+
+## 06 · 代码示例：超时控制
 
 ```go
 func queryDB(ctx context.Context, query string) (string, error) {
@@ -155,7 +185,9 @@ func handler(w http.ResponseWriter, r *http.Request) {
 
 ---
 
-### 七、context.WithValue：请求作用域值传递
+<a id="s07"></a>
+
+## 07 · context.WithValue：请求作用域值传递
 
 ```go
 type contextKey string
@@ -188,7 +220,9 @@ func authMiddleware() gin.HandlerFunc {
 
 ---
 
-### 八、Context 使用规范
+<a id="s08"></a>
+
+## 08 · Context 使用规范
 
 | 规范 | 说明 |
 |------|------|
@@ -200,7 +234,9 @@ func authMiddleware() gin.HandlerFunc {
 
 ---
 
-### 九、超时传播的实际链路
+<a id="s09"></a>
+
+## 09 · 超时传播的实际链路
 
 ```mermaid
 graph LR
@@ -213,3 +249,7 @@ graph LR
 ```
 
 > **关键**：子 context 的超时不能超过 parent。如果 parent 还剩 3 秒，你创建 `WithTimeout(parent, 10s)`，实际超时还是 3 秒。
+
+---
+
+[← 上一篇 · sync 包与并发原语](Day03-sync包与并发原语.md) · [本单元目录](../../CATALOG.md#unit-16) · [下一篇 · Go 接口与错误处理 →](Day05-interface与error.md)

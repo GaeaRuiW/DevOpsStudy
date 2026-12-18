@@ -1,14 +1,32 @@
-## Day 04 - 高级模式与生产实践
+# Agent 循环控制与生产实践
 
-> **Keywords**: LATS, MCTS, Token 预算, 模式组合, Context Engineering, 长时运行 Harness, 可观测性, 成本控制, 生产级 Agent Loop
-> **Prerequisites**: Day01-03 ReAct、Plan-and-Execute、Reflection 三大模式
-> **Learning Goal**: 掌握高级循环模式与生产环境中 Agent Loop 的工程实践
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [25 Agent 执行循环](../../CATALOG.md#unit-25) · 第 04 课
 
----
+> **学习目标**　如何限制迭代次数、成本和失败重试，避免循环失控？
 
-### 1. 模式组合
+<details>
+<summary>本篇目录 · 12 节</summary>
 
-#### 1.1 三大模式的组合方式
+- [01 · 模式组合](#s01)
+- [02 · LATS（Language Agent Tree Search）](#s02)
+- [03 · Token 预算管理](#s03)
+- [04 · 成本优化策略](#s04)
+- [05 · Context Engineering: Agent 的生命线](#s05)
+- [06 · Harness Engineering: 从 Prompt 到系统工程](#s06)
+- [07 · 可观测性 (Observability)](#s07)
+- [08 · 错误处理模式](#s08)
+- [09 · Guardrails: Agent 安全防护](#s09)
+- [10 · 三大模式速查表](#s10)
+- [11 · 系列总结](#s11)
+- [12 · Anthropic 模式完整映射](#s12)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 模式组合
+
+### 三大模式的组合方式
 
 | 组合方式 | 描述 | 适用场景 |
 |----------|------|----------|
@@ -17,7 +35,7 @@
 | **Plan + ReAct Executor** | Plan-and-Execute 框架，每步用 ReAct 执行 | 复杂多步任务 |
 | **Plan + ReAct + Reflection** | 三者嵌套组合（最强大也最昂贵） | 高价值、高复杂度任务 |
 
-#### 1.2 嵌套循环架构
+### 嵌套循环架构
 
 ```
 ┌──────────────────────────────────────────────────────┐
@@ -36,7 +54,7 @@
 └──────────────────────────────────────────────────────┘
 ```
 
-#### 1.3 什么时候组合模式
+### 什么时候组合模式
 
 ```
 决策树:
@@ -47,7 +65,7 @@
               └── 每步需要工具? → Yes: ReAct 做 Executor / No: 普通 LLM
 ```
 
-#### 1.4 组合模式代码框架
+### 组合模式代码框架
 
 ```python
 def combined_agent(
@@ -78,9 +96,11 @@ def combined_agent(
 
 ---
 
-### 2. LATS（Language Agent Tree Search）
+<a id="s02"></a>
 
-#### 2.1 核心思想
+## 02 · LATS（Language Agent Tree Search）
+
+### 核心思想
 
 ReAct 是**线性搜索**——每步只走一条路。LATS 把 Agent 的决策看作**搜索树**，每步生成多个候选行动，评估后选最优的展开。
 
@@ -89,7 +109,7 @@ ReAct 是**线性搜索**——每步只走一条路。LATS 把 Agent 的决策�
        LATS  = 每个岔路口都探索一下，选最有希望的方向
 ```
 
-#### 2.2 MCTS 应用于 Agent 推理
+### MCTS 应用于 Agent 推理
 
 ```
                     Root (用户问题)
@@ -103,7 +123,7 @@ ReAct 是**线性搜索**——每步只走一条路。LATS 把 Agent 的决策�
 每个节点有"价值评分" → 选价值最高的路径
 ```
 
-#### 2.3 LATS 四步循环
+### LATS 四步循环
 
 | 步骤 | 说明 | 对应 MCTS |
 |------|------|-----------|
@@ -112,7 +132,7 @@ ReAct 是**线性搜索**——每步只走一条路。LATS 把 Agent 的决策�
 | **Evaluation** | 评估每个子行动价值 | LLM 打分 |
 | **Backpropagation** | 回传评估结果到父节点 | 更新价值估计 |
 
-#### 2.4 简化实现
+### 简化实现
 
 ```python
 from dataclasses import dataclass, field
@@ -156,7 +176,7 @@ def backpropagate(node: TreeNode, value: float):
         node = node.parent
 ```
 
-#### 2.5 ReAct vs LATS 对比
+### ReAct vs LATS 对比
 
 | 维度 | ReAct | LATS |
 |------|-------|------|
@@ -167,9 +187,11 @@ def backpropagate(node: TreeNode, value: float):
 
 ---
 
-### 3. Token 预算管理
+<a id="s03"></a>
 
-#### 3.1 为什么预算管理至关重要
+## 03 · Token 预算管理
+
+### 为什么预算管理至关重要
 
 ```
 失控 Agent Loop 的消耗:
@@ -179,7 +201,7 @@ def backpropagate(node: TreeNode, value: float):
   1000 任务/天 → $500-$2000/天!
 ```
 
-#### 3.2 Token 预算管理器
+### Token 预算管理器
 
 ```python
 from dataclasses import dataclass
@@ -226,7 +248,7 @@ class TokenBudgetManager:
         }
 ```
 
-#### 3.3 预算耗尽时的三种策略
+### 预算耗尽时的三种策略
 
 ```
 策略 1: 压缩历史   原始 20K tokens → 压缩为 system + summary = 5K
@@ -236,7 +258,9 @@ class TokenBudgetManager:
 
 ---
 
-### 4. 成本优化策略
+<a id="s04"></a>
+
+## 04 · 成本优化策略
 
 | 策略 | 实现方式 | 预估节省 |
 |------|----------|----------|
@@ -245,7 +269,7 @@ class TokenBudgetManager:
 | **早停检测** | 收敛或重复时提前结束 | 10-30% |
 | **上下文压缩** | 定期压缩对话历史 | 20-35% |
 
-#### 4.1 模型路由
+### 模型路由
 
 ```python
 class ModelRouter:
@@ -264,7 +288,7 @@ class ModelRouter:
         return self.RULES["medium"]
 ```
 
-#### 4.2 LLM 响应缓存
+### LLM 响应缓存
 
 ```python
 import hashlib, json
@@ -289,12 +313,14 @@ class LLMCache:
 
 ---
 
-### 5. Context Engineering: Agent 的生命线
+<a id="s05"></a>
+
+## 05 · Context Engineering: Agent 的生命线
 
 > **定义**: Anthropic (2025.9) 将 Context Engineering 定义为 "在 LLM 推理时，策展和维护最优 token 集合（信息）的策略集"。
 > 随着 Agent 从单轮对话走向长时运行，Context Engineering 已取代 Prompt Engineering 成为 Agent 工程的核心挑战。
 
-#### 5.1 为什么 Agent 需要 Context Engineering
+### 为什么 Agent 需要 Context Engineering
 
 ```
 单轮对话: Prompt Engineering 就够了
@@ -308,7 +334,7 @@ class LLMCache:
 需要: Context Engineering
 ```
 
-#### 5.2 四大策略 (Write / Select / Compress / Isolate)
+### 四大策略 (Write / Select / Compress / Isolate)
 
 | 策略 | 含义 | 技术手段 | 示例 |
 |------|------|----------|------|
@@ -370,14 +396,16 @@ class AgentWithScratchpad:
 
 ---
 
-### 6. Harness Engineering: 从 Prompt 到系统工程
+<a id="s06"></a>
+
+## 06 · Harness Engineering: 从 Prompt 到系统工程
 
 > **来源**: Anthropic, *"Effective Harnesses for Long-Running Agents"* (2025.11);
 > Mitchell Hashimoto, *"Harness Engineering"* (2026);
 > Alibaba Cloud Engineering Blog (2026)
 > **核心问题**: Agent 必须跨越多个上下文窗口工作，但每个新窗口启动时没有前一个窗口的记忆。仅靠 Prompt 和 Context 已不够——我们需要围绕 Agent 构建完整的约束、反馈和控制系统。
 
-#### 6.1 范式演进: Prompt → Context → Harness Engineering
+### 范式演进: Prompt → Context → Harness Engineering
 
 ```
 2023 ─────────────────> 2025 ─────────────────> 2026
@@ -423,7 +451,7 @@ Harness Engineering = 围绕 AI Agent 构建约束、反馈和控制系统
               └───────────────────────────────────┘
 ```
 
-#### 6.2 Agent 失败模式 (Anthropic 总结)
+### Agent 失败模式 (Anthropic 总结)
 
 在没有 Harness 时，Agent 有三种典型失败模式:
 
@@ -446,7 +474,7 @@ Harness Engineering = 围绕 AI Agent 构建约束、反馈和控制系统
          ... 逐个功能通过所有 Gate 后才标记完成
 ```
 
-#### 6.3 Anthropic 两阶段 Harness 架构
+### Anthropic 两阶段 Harness 架构
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -500,9 +528,9 @@ def run_harness(spec: str, max_sessions: int = 20):
 > **2026 进展**: Anthropic 进一步扩展为三阶段架构 (Planner → Generator → Evaluator)，
 > 支持多小时级自主编码 session，生成完整的全栈应用。
 
-#### 6.4 核心组件详解
+### 核心组件详解
 
-##### 6.4.1 Context Engineering (AGENTS.md / CLAUDE.md)
+#### Context Engineering (AGENTS.md / CLAUDE.md)
 
 上下文不是随便堆砌信息——它是分层加载、按需注入的:
 
@@ -538,7 +566,7 @@ def run_harness(spec: str, max_sessions: int = 20):
 > **"每条规则都是一次事故的墓碑"** — 规则文件不是凭空编写的，每一条都来自 Agent 犯过的错。
 > 例如 `never-use-force-push.md` 背后一定有一次 Agent 用 `git push --force` 毁掉了生产分支的事故。
 
-##### 6.4.2 Agent Specialization: 专注型 > 通用型
+#### Agent Specialization: 专注型 > 通用型
 
 ```
 ❌ 一个"全能" Agent:
@@ -562,7 +590,7 @@ def run_harness(spec: str, max_sessions: int = 20):
 | 失败影响 | 连锁反应 | 隔离可控 |
 | 调试难度 | 困难 | 简单 |
 
-##### 6.4.3 Verification Loops (验证循环)
+#### Verification Loops (验证循环)
 
 验证循环是 Harness 的核心机制——Agent 的每个产出都必须通过验证:
 
@@ -592,7 +620,7 @@ def run_harness(spec: str, max_sessions: int = 20):
    - "你觉得这段代码写得好吗?" → 主观, 不稳定, 自我偏差
 ```
 
-##### 6.4.4 G1-G8 Gate System (确定性验证函数)
+#### G1-G8 Gate System (确定性验证函数)
 
 Gate 系统是验证循环的具体实现——8 道门控，每道都是确定性检查:
 
@@ -771,7 +799,7 @@ class GateSystem:
 # all_passed = all(r.status != GateStatus.FAIL for r in results)
 ```
 
-##### 6.4.5 Hook Interception (工具调用拦截)
+#### Hook Interception (工具调用拦截)
 
 Hook 在 Agent 调用工具**之前**进行拦截，实现参数过滤、权限控制、审计日志:
 
@@ -870,7 +898,7 @@ def restrict_write_paths(tool_name, args):
     return args
 ```
 
-#### 6.5 阿里巴巴 Harness 实践案例: 三层加载模型
+### 阿里巴巴 Harness 实践案例: 三层加载模型
 
 阿里巴巴云效团队将 Harness Engineering 落地为一套完整的三层架构:
 
@@ -931,7 +959,7 @@ def restrict_write_paths(tool_name, args):
 - 2025-01: Agent 用 force push 覆盖了同事 3 天的工作
 ```
 
-#### 6.6 "Thin Main Session" 哲学
+### "Thin Main Session" 哲学
 
 > **核心思想**: 主会话只做执行，不做思考; 所有规划交给专门的 Planning Agent。
 
@@ -974,7 +1002,7 @@ Thin Main Session:
 | 并行化 | 不可能 | 可启动多个 Worker |
 | 可观测性 | 难以追踪 | tasks.json 即进度看板 |
 
-#### 6.7 Harness vs 传统软件工程对比
+### Harness vs 传统软件工程对比
 
 | 维度 | 传统软件工程 | Harness Engineering |
 |------|------------|-------------------|
@@ -996,9 +1024,11 @@ Thin Main Session:
 
 ---
 
-### 7. 可观测性 (Observability)
+<a id="s07"></a>
 
-#### 7.1 监控仪表盘
+## 07 · 可观测性 (Observability)
+
+### 监控仪表盘
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -1015,7 +1045,7 @@ Thin Main Session:
 └─────────────────────────────────────────────────────┘
 ```
 
-#### 7.2 追踪数据结构
+### 追踪数据结构
 
 ```python
 import uuid
@@ -1068,9 +1098,11 @@ class TaskTrace:
 
 ---
 
-### 8. 错误处理模式
+<a id="s08"></a>
 
-#### 8.1 弹性工具执行器
+## 08 · 错误处理模式
+
+### 弹性工具执行器
 
 ```python
 import time
@@ -1098,7 +1130,7 @@ class ResilientToolExecutor:
         return f"工具 {tool_name} 失败(已重试{self.max_retries}次)，请换方法。", False
 ```
 
-#### 8.2 无限循环检测
+### 无限循环检测
 
 ```python
 def detect_loop(action_history: list[dict], window: int = 4) -> bool:
@@ -1116,12 +1148,14 @@ def detect_loop(action_history: list[dict], window: int = 4) -> bool:
 
 ---
 
-### 9. Guardrails: Agent 安全防护
+<a id="s09"></a>
+
+## 09 · Guardrails: Agent 安全防护
 
 > Agent 拥有工具调用能力意味着它可以产生真实的副作用（删除文件、发送邮件、修改数据库）。
 > **没有 Guardrails 的 Agent 不能上生产。**
 
-#### 9.1 三层防护体系
+### 三层防护体系
 
 ```
 输入层 (Input Guard)
@@ -1187,7 +1221,9 @@ class AgentGuardrails:
 
 ---
 
-### 10. 三大模式速查表
+<a id="s10"></a>
+
+## 10 · 三大模式速查表
 
 ```
 ┌──────────────┬────────────────┬──────────────────┬─────────────────┐
@@ -1216,17 +1252,19 @@ class AgentGuardrails:
 
 ---
 
-### 11. 系列总结
+<a id="s11"></a>
+
+## 11 · 系列总结
 
 ```
-Day01: ReAct (反应式)        Day02: Plan-Exec (规划式)
+25.01: ReAct (反应式)        25.02: Plan-Exec (规划式)
   while+LLM+Tools              Planner+Executor+Replanner
   Think→Act→Observe             Plan→Execute→Replan
   适合: 简单工具任务             适合: 复杂多步任务
        │                            │
        └─────────┐    ┌─────────────┘
                  ▼    ▼
-Day03: Reflection (改进式)   Day04: 高级+生产
+25.03: Reflection (改进式)   25.04: 高级+生产
   Generate→Critique→Revise     模式组合/LATS/Context Engineering
   Reflexion(带记忆)             长时运行 Harness/预算/缓存/监控
   适合: 高质量输出               适合: 生产环境
@@ -1241,7 +1279,9 @@ Day03: Reflection (改进式)   Day04: 高级+生产
 
 ---
 
-### 12. Anthropic 模式完整映射
+<a id="s12"></a>
+
+## 12 · Anthropic 模式完整映射
 
 ```
 本系列与 Anthropic "Building Effective Agents" 的对应关系:
@@ -1249,14 +1289,18 @@ Day03: Reflection (改进式)   Day04: 高级+生产
 ┌────────────────────────────────────────────────────────────────┐
 │         Anthropic 模式          │    本系列覆盖位置             │
 ├─────────────────────────────────┼────────────────────────────────┤
-│ Augmented LLM (增强型 LLM)     │ Day01 §1 基础积木              │
-│ Prompt Chaining (提示链)       │ Day02 §1.1                     │
-│ Routing (路由)                 │ Day02 §1.2                     │
-│ Parallelization (并行化)       │ Day02 §7 (Sectioning/Voting)  │
-│ Orchestrator-Workers           │ Day02 Plan-and-Execute        │
-│ Evaluator-Optimizer            │ Day03 Reflection              │
-│ Autonomous Agent (自主循环)    │ Day01 ReAct 循环              │
-│ Context Engineering            │ Day04 §5 (本节)               │
-│ Long-Running Harness           │ Day04 §6 (本节)               │
+│ Augmented LLM (增强型 LLM)     │ 25.01 §1 基础积木              │
+│ Prompt Chaining (提示链)       │ 25.02 §1.1                     │
+│ Routing (路由)                 │ 25.02 §1.2                     │
+│ Parallelization (并行化)       │ 25.02 §7 (Sectioning/Voting)  │
+│ Orchestrator-Workers           │ 25.02 Plan-and-Execute        │
+│ Evaluator-Optimizer            │ 25.03 Reflection              │
+│ Autonomous Agent (自主循环)    │ 25.01 ReAct 循环              │
+│ Context Engineering            │ 25.04 §5 (本节)               │
+│ Long-Running Harness           │ 25.04 §6 (本节)               │
 └─────────────────────────────────┴────────────────────────────────┘
 ```
+
+---
+
+[← 上一篇 · Reflection 与自我修正](Day03-Reflection与自我修正循环.md) · [本单元目录](../../CATALOG.md#unit-25) · [选择下一条路线 →](../../README.md)

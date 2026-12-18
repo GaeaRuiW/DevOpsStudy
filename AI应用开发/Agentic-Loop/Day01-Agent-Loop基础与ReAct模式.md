@@ -1,17 +1,31 @@
-## Day 01 - Agent Loop 基础与 ReAct 模式
+# ReAct 推理与行动循环
 
-> **Keywords**: Agent Loop, ReAct, Thought-Action-Observation, Tool Calling Loop, max_steps, Anthropic, Workflow vs Agent, Augmented LLM, Building Effective Agents
-> **Prerequisites**: Python 基础、LLM API 调用经验、Function Calling 概念
-> **Learning Goal**: 理解 Agent Loop 的基本运行机制，掌握 ReAct 模式的原理与实现
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [25 Agent 执行循环](../../CATALOG.md#unit-25) · 第 01 课
 
----
+> **学习目标**　一次工具返回的观察结果如何影响下一次行动？
 
-### 1. Anthropic Agentic Systems 框架总览
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · Anthropic Agentic Systems 框架总览](#s01)
+- [02 · 什么是 Agent Loop](#s02)
+- [03 · ReAct 模式深度解析 (Yao et al., 2022)](#s03)
+- [04 · 从零实现 ReAct](#s04)
+- [05 · 循环控制机制](#s05)
+- [06 · ReAct 的常见失败模式](#s06)
+- [07 · ReAct 在 LangGraph 中的实现](#s07)
+- [08 · 知识图谱总结](#s08)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · Anthropic Agentic Systems 框架总览
 
 > **核心文献**: Anthropic, *"Building Effective Agents"* (2024.12)
 > **核心定义**: Agent = LLM 在循环中自主使用工具 ("LLMs autonomously using tools in a loop")
 
-#### 1.1 Agentic Systems: Workflow vs Agent
+### Agentic Systems: Workflow vs Agent
 
 Anthropic 将所有 LLM 驱动的系统统称为 **Agentic Systems**（智能体系统），并做出了一个关键区分：
 
@@ -38,7 +52,7 @@ Anthropic 的黄金法则：
 > 如果不能，"用 Workflow 编排几次调用能解决吗？" 只有在任务的分支结构**无法预先穷举**时，
 > 才需要升级为真正的 Agent，让 LLM 自主控制流程。
 
-#### 1.2 基础积木：Augmented LLM（增强型 LLM）
+### 基础积木：Augmented LLM（增强型 LLM）
 
 所有 Agentic System 的基础构建块不是裸 LLM，而是 **Augmented LLM**：
 
@@ -69,18 +83,18 @@ Augmented LLM = LLM + Retrieval(检索) + Tools(工具) + Memory(记忆)
 > **关键理解**: 本系列所有课程中出现的 "LLM"，实际上都是指 **Augmented LLM**。
 > 没有增强能力的裸 LLM 只是一个补全引擎，增强后才具备构建 Agent 的资格。
 
-#### 1.3 Anthropic 五大 Workflow 模式 + Agent 模式
+### Anthropic 五大 Workflow 模式 + Agent 模式
 
 Anthropic 在生产实践中总结了五种 **Workflow** 模式和一种 **Agent** 模式，按复杂度递增排列：
 
 | # | 模式 | 架构 | 适用场景 | 本系列覆盖 |
 |---|------|------|----------|-----------|
-| 1 | **Prompt Chaining** (提示链) | A → B → C (顺序, 带验证门) | 可分解为固定步骤的任务 | Day02 补充 |
-| 2 | **Routing** (路由) | 分类器 → 分发到专用路径 | 输入类型多样, 需不同处理策略 | Day02 补充 |
-| 3 | **Parallelization** (并行化) | 输入 → [A,B,C] → 合并 | 独立子任务并行 / 投票聚合 | Day02 §7 |
-| 4 | **Orchestrator-Workers** | 编排器 → 动态拆任务 → 工人执行 → 综合 | 任务不可预先分解 | Day02 (Plan-and-Execute) |
-| 5 | **Evaluator-Optimizer** | 生成器 ⇄ 评估器 (循环) | 有明确评估标准 | Day03 (Reflection) |
-| 6 | **Autonomous Agent** | LLM + Tools in a loop | 开放式问题, 需动态决策 | **Day01 (ReAct)** ← 本节 |
+| 1 | **Prompt Chaining** (提示链) | A → B → C (顺序, 带验证门) | 可分解为固定步骤的任务 | 25.02 补充 |
+| 2 | **Routing** (路由) | 分类器 → 分发到专用路径 | 输入类型多样, 需不同处理策略 | 25.02 补充 |
+| 3 | **Parallelization** (并行化) | 输入 → [A,B,C] → 合并 | 独立子任务并行 / 投票聚合 | 25.02 §7 |
+| 4 | **Orchestrator-Workers** | 编排器 → 动态拆任务 → 工人执行 → 综合 | 任务不可预先分解 | 25.02 (Plan-and-Execute) |
+| 5 | **Evaluator-Optimizer** | 生成器 ⇄ 评估器 (循环) | 有明确评估标准 | 25.03 (Reflection) |
+| 6 | **Autonomous Agent** | LLM + Tools in a loop | 开放式问题, 需动态决策 | **25.01 (ReAct)** ← 本节 |
 
 > **关键洞察**: 大多数生产级 "AI Agent" 实际上是 Workflow，不是真正的 Agent。
 > Workflow 可预测、可调试、成本低。真正的 Agent 灵活但昂贵且脆弱。
@@ -101,9 +115,11 @@ Anthropic 在生产实践中总结了五种 **Workflow** 模式和一种 **Agent
 
 ---
 
-### 2. 什么是 Agent Loop
+<a id="s02"></a>
 
-#### 2.1 核心洞察：Agent = while 循环 + LLM + 工具
+## 02 · 什么是 Agent Loop
+
+### 核心洞察：Agent = while 循环 + LLM + 工具
 
 传统 LLM 调用是**一次性的**——输入 prompt，返回 response，结束。
 Agent 的本质突破在于：**把 LLM 放进一个循环里**，让它能够反复思考、调用工具、观察结果，直到任务完成。
@@ -112,7 +128,7 @@ Agent 的本质突破在于：**把 LLM 放进一个循环里**，让它能够�
 最简公式:  Agent = while loop + LLM + Tools
 ```
 
-#### 2.2 最简 Agent Loop 伪代码
+### 最简 Agent Loop 伪代码
 
 ```python
 def agent_loop(user_query, tools, max_steps=10):
@@ -140,7 +156,7 @@ def agent_loop(user_query, tools, max_steps=10):
 > **关键理解**: 这 20 行代码就是 LangChain、LangGraph、AutoGen 等所有 Agent 框架的核心内核。
 > 框架只是在此基础上增加了**状态管理**、**流式输出**、**错误处理**等工程能力。
 
-#### 2.3 每轮迭代的三个阶段: Think → Act → Observe
+### 每轮迭代的三个阶段: Think → Act → Observe
 
 | 阶段 | 执行者 | 说明 |
 |------|--------|------|
@@ -148,7 +164,7 @@ def agent_loop(user_query, tools, max_steps=10):
 | **Act** (行动) | 工具/代码 | 执行 LLM 选择的工具调用 |
 | **Observe** (观察) | LLM | 接收工具返回结果，更新理解 |
 
-#### 2.4 Agent Loop ASCII 示意图
+### Agent Loop ASCII 示意图
 
 ```
           User Query → Messages List
@@ -177,15 +193,17 @@ def agent_loop(user_query, tools, max_steps=10):
 
 ---
 
-### 3. ReAct 模式深度解析 (Yao et al., 2022)
+<a id="s03"></a>
 
-#### 3.1 论文起源与核心贡献
+## 03 · ReAct 模式深度解析 (Yao et al., 2022)
+
+### 论文起源与核心贡献
 
 ReAct 出自论文 *"ReAct: Synergizing Reasoning and Acting in Language Models"*（Yao et al., 2022）。
 
 核心贡献：**将推理(Reasoning)和行动(Acting)交织在一起**，让 LLM 在每一步都先 "想一想"，再 "做一下"，然后 "看一看结果"。
 
-#### 3.2 Thought-Action-Observation 循环详解
+### Thought-Action-Observation 循环详解
 
 ```
 Thought 1: 我需要查找今天北京的天气
@@ -200,7 +218,7 @@ Action 2:  finish("北京今天晴，28°C/18°C，建议穿短袖或轻薄衬�
 - **Action**: 调用工具或返回最终答案
 - **Observation**: 工具返回的结果（来自外部世界的反馈）
 
-#### 3.3 为什么交织推理与行动更好？
+### 为什么交织推理与行动更好？
 
 | 方式 | 推理 | 行动 | 问题 |
 |------|------|------|------|
@@ -211,7 +229,7 @@ Action 2:  finish("北京今天晴，28°C/18°C，建议穿短袖或轻薄衬�
 > **核心洞察**: Think-only 容易产生幻觉（因为没有事实验证），Act-only 容易选错工具（因为没有推理）。
 > ReAct 让推理和行动互相校正，形成正反馈循环。
 
-#### 3.4 ReAct 完整执行 Trace
+### ReAct 完整执行 Trace
 
 ```
 用户问题: "比较 Python 3.12 和 3.13 的主要区别，并告诉我哪个更适合生产环境"
@@ -237,9 +255,11 @@ Action 3:  finish("Python 3.12 vs 3.13 对比: ...")
 
 ---
 
-### 4. 从零实现 ReAct
+<a id="s04"></a>
 
-#### 4.1 完整 Python 代码：带工具的 ReAct Agent
+## 04 · 从零实现 ReAct
+
+### 完整 Python 代码：带工具的 ReAct Agent
 
 ```python
 import json
@@ -368,7 +388,7 @@ if __name__ == "__main__":
     print(f"\n最终答案: {answer}")
 ```
 
-#### 4.2 经典 ReAct vs 现代 Function Calling 对比
+### 经典 ReAct vs 现代 Function Calling 对比
 
 | 维度 | 经典 ReAct (文本解析) | 现代 Function Calling |
 |------|----------------------|----------------------|
@@ -380,11 +400,13 @@ if __name__ == "__main__":
 
 ---
 
-### 5. 循环控制机制
+<a id="s05"></a>
+
+## 05 · 循环控制机制
 
 Agent Loop 最危险的问题：**无限循环**。没有控制的 Agent 可能永远不停下来。
 
-#### 5.1 五大控制手段
+### 五大控制手段
 
 ```python
 class AgentLoopController:
@@ -433,7 +455,7 @@ class AgentLoopController:
         self.tokens_used += count
 ```
 
-#### 5.2 优雅降级策略
+### 优雅降级策略
 
 ```
 当 Agent 达到限制时，不应该直接崩溃，而应该：
@@ -446,9 +468,11 @@ class AgentLoopController:
 
 ---
 
-### 6. ReAct 的常见失败模式
+<a id="s06"></a>
 
-#### 6.1 工具选择错误
+## 06 · ReAct 的常见失败模式
+
+### 工具选择错误
 
 ```
 用户: "帮我计算 2+3"
@@ -459,7 +483,7 @@ Observation: 未找到结果
 
 **解决方案**: 在工具描述中写清楚使用场景；在 system prompt 中添加工具选择指导。
 
-#### 6.2 观察误解
+### 观察误解
 
 ```
 Observation: "Python 3.12 发布于 2023 年 10 月"
@@ -468,7 +492,7 @@ Thought: Python 的最新版本是 3.12    ← 可能已过时
 
 **解决方案**: 在 observation 中包含时间戳；提示 LLM 考虑信息时效性。
 
-#### 6.3 死循环
+### 死循环
 
 ```
 Step 1: search("X") → 没找到
@@ -490,9 +514,11 @@ def detect_loop(actions_history: list[str], window: int = 3) -> bool:
 
 ---
 
-### 7. ReAct 在 LangGraph 中的实现
+<a id="s07"></a>
 
-#### 7.1 create_react_agent 的内部结构
+## 07 · ReAct 在 LangGraph 中的实现
+
+### create_react_agent 的内部结构
 
 ```python
 from langgraph.prebuilt import create_react_agent
@@ -516,7 +542,7 @@ agent = create_react_agent(llm, tools=[search, calculator])
 result = agent.invoke({"messages": [("user", "Python 3.13 发布日期？")]})
 ```
 
-#### 7.2 ReAct → Graph 映射
+### ReAct → Graph 映射
 
 ```
 create_react_agent 本质上创建了这样一个图:
@@ -546,10 +572,12 @@ create_react_agent 本质上创建了这样一个图:
 
 ---
 
-### 9. 知识图谱总结
+<a id="s08"></a>
+
+## 08 · 知识图谱总结
 
 ```
-Day 01: Agent Loop 基础与 ReAct
+25.01: Agent Loop 基础与 ReAct
          │
          ├── Agent Loop 核心 = while + LLM + Tools
          │         │
@@ -564,7 +592,11 @@ Day 01: Agent Loop 基础与 ReAct
          │
          └── 连接后续课程
                    │
-                   ├──→ Day02: 当 ReAct 不够时 → Plan-and-Execute
-                   ├──→ Day03: 当结果不够好时 → Reflection 自我改进
-                   └──→ Day04: 组合模式 + 生产实践
+                   ├──→ 25.02: 当 ReAct 不够时 → Plan-and-Execute
+                   ├──→ 25.03: 当结果不够好时 → Reflection 自我改进
+                   └──→ 25.04: 组合模式 + 生产实践
 ```
+
+---
+
+[← 上一篇 · 上下文管理与 Agent 部署](../Agent开发/Day07-上下文工程与Agent生产部署.md) · [本单元目录](../../CATALOG.md#unit-25) · [下一篇 · Plan-and-Execute 任务规划 →](Day02-Plan-and-Execute模式.md)

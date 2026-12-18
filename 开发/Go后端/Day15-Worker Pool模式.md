@@ -1,11 +1,28 @@
-## Worker Pool 模式 —— 固定 Goroutine 池与并发控制
+# Worker Pool 与并发上限
 
->
-> **关联主题**：Worker Pool 本质上是生产者-消费者模型，底层依赖 channel 调度。epoll 事件循环可以看作"单线程 Worker Pool"——详见 [[IO模型]]。在你的 CLI 工具中，并发 bump 多个服务本质上就是 Worker Pool——job = 每个服务，worker = 并发 goroutine。并发控制与 [[锁]] 的信号量概念一脉相承。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 01 课
+
+> **学习目标**　任务产生速度超过处理速度时，怎样避免无限创建 goroutine？
+
+<details>
+<summary>本篇目录 · 6 节</summary>
+
+- [01 · Worker Pool 核心概念](#s01)
+- [02 · 基础 Worker Pool 实现](#s02)
+- [03 · Semaphore 模式：`chan struct{}` 限制并发](#s03)
+- [04 · `errgroup.Group`：带错误收集的并发控制（生产首选）](#s04)
+- [05 · Context 集成：首个错误取消全部](#s05)
+- [06 · 优雅关闭流程](#s06)
+
+</details>
+
+> **延伸阅读**　Worker Pool 本质上是生产者-消费者模型，底层依赖 channel 调度。epoll 事件循环可以看作"单线程 Worker Pool"——详见 [IO模型](../../DevOps/操作系统/IO模型.md)。在你的 CLI 工具中，并发 bump 多个服务本质上就是 Worker Pool——job = 每个服务，worker = 并发 goroutine。并发控制与 [锁](../../基础概念/锁.md) 的信号量概念一脉相承。
 
 ---
 
-### 一、Worker Pool 核心概念
+<a id="s01"></a>
+
+## 01 · Worker Pool 核心概念
 
 Worker Pool 的本质：**固定 N 个 goroutine 从共享 job channel 中消费任务**，避免为每个任务都启动一个 goroutine 导致资源失控。
 
@@ -45,7 +62,9 @@ graph LR
 
 ---
 
-### 二、基础 Worker Pool 实现
+<a id="s02"></a>
+
+## 02 · 基础 Worker Pool 实现
 
 ```go
 package main
@@ -121,7 +140,9 @@ func main() {
 
 ---
 
-### 三、Semaphore 模式：`chan struct{}` 限制并发
+<a id="s03"></a>
+
+## 03 · Semaphore 模式：`chan struct{}` 限制并发
 
 当你不需要完整的 Worker Pool 架构，只想**限制并发数**时，信号量模式更轻量：
 
@@ -159,7 +180,9 @@ func concurrentBump(services []string, maxConcurrency int) error {
 
 ---
 
-### 四、`errgroup.Group`：带错误收集的并发控制（生产首选）
+<a id="s04"></a>
+
+## 04 · `errgroup.Group`：带错误收集的并发控制（生产首选）
 
 `golang.org/x/sync/errgroup` 是 Worker Pool 的高级封装，**自动处理 WaitGroup + 错误收集 + Context 取消**：
 
@@ -215,7 +238,9 @@ func processServices(ctx context.Context, services []string) error {
 
 ---
 
-### 五、Context 集成：首个错误取消全部
+<a id="s05"></a>
+
+## 05 · Context 集成：首个错误取消全部
 
 在生产环境中，**一个 worker 失败 → 取消所有其他 worker** 是常见需求：
 
@@ -244,7 +269,9 @@ func workerWithContext(ctx context.Context, id int, jobs <-chan Job, results cha
 
 ---
 
-### 六、优雅关闭流程
+<a id="s06"></a>
+
+## 06 · 优雅关闭流程
 
 ```mermaid
 sequenceDiagram
@@ -267,4 +294,8 @@ sequenceDiagram
 2. **等待消费**：`wg.Wait()` —— 确保所有 worker 都处理完毕
 3. **关闭结果**：`close(results)` —— 收集者可以 `range` 读完所有结果
 
-> **连接 [[IO模型]]**：epoll 的事件循环就是一个"单线程 Worker Pool" —— 一个线程从 Ready List 中取出就绪的 fd 逐个处理。Go runtime 的 netpoll 则把这个模型多路复用到所有 goroutine 上。
+> **连接 [IO模型](../../DevOps/操作系统/IO模型.md)**：epoll 的事件循环就是一个"单线程 Worker Pool" —— 一个线程从 Ready List 中取出就绪的 fd 逐个处理。Go runtime 的 netpoll 则把这个模型多路复用到所有 goroutine 上。
+
+---
+
+[← 上一篇 · Go 服务容器化与 Kubernetes 部署](Day14-Go服务Docker与K8s部署.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Fan-in、Fan-out 与并发流水线 →](Day16-Fan-in%20Fan-out%20Pipeline.md)

@@ -1,10 +1,31 @@
-## 索引与 B+ 树 —— 数据库性能的基石
+# MySQL 索引与 B+ 树
 
-> **关联主题**：[[Day02-事务与MVCC]]、[[Day03-锁机制]]、[[Day05-慢查询优化]]、[[IO模型]]、[[百万并发秒杀系统]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 01 课
+
+> **学习目标**　为什么 B+ 树既适合等值查询，也适合范围扫描？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · 为什么需要索引](#s02)
+- [03 · B+ 树核心原理](#s03)
+- [04 · InnoDB 索引体系](#s04)
+- [05 · 联合索引与最左前缀](#s05)
+- [06 · 索引下推 ICP（Index Condition Pushdown）](#s06)
+- [07 · 索引失效场景](#s07)
+- [08 · 索引设计原则](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　[MySQL 事务与 MVCC](Day02-事务与MVCC.md)、[MySQL 锁与并发控制](Day03-锁机制.md)、[MySQL 慢查询与执行计划](Day05-慢查询优化.md)、[IO模型](../../DevOps/操作系统/IO模型.md)、[百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -48,9 +69,11 @@ graph TB
 
 ---
 
-### 一、为什么需要索引
+<a id="s02"></a>
 
-#### 1. 全表扫描的代价
+## 02 · 为什么需要索引
+
+### 全表扫描的代价
 
 `users` 表 **1000 万行**，每行 ~1KB，总量 ~**10GB**：
 
@@ -62,7 +85,7 @@ SELECT * FROM users WHERE email = 'zhangsan@example.com';
 - 总页数 ≈ 10GB / 16KB = **65 万页**
 - 每次随机 I/O ~10ms → 最坏 **6500 秒**，时间复杂度 **O(N)**
 
-#### 2. 索引：空间换时间
+### 索引：空间换时间
 
 | 对比维度 | 无索引（全表扫描） | 有索引 |
 |---------|-----------------|--------|
@@ -81,9 +104,11 @@ SELECT * FROM users WHERE email = 'zhangsan@example.com';
 
 ---
 
-### 二、B+ 树核心原理
+<a id="s03"></a>
 
-#### 1. B 树 vs B+ 树
+## 03 · B+ 树核心原理
+
+### B 树 vs B+ 树
 
 ```mermaid
 graph TB
@@ -126,7 +151,7 @@ graph TB
 | 范围查询 | 中序遍历整棵树 | **叶子双向链表** | 遍历链表即可，极快 |
 | 查询稳定性 | 路径长度不同 | **全部到叶子节点** | I/O 次数恒等于树高 |
 
-#### 2. 树高计算：3 层存 2000 万行
+### 树高计算：3 层存 2000 万行
 
 InnoDB 默认页 **16KB**（`innodb_page_size`）。
 
@@ -151,7 +176,7 @@ JOIN information_schema.INNODB_TABLES b ON a.TABLE_ID = b.TABLE_ID
 WHERE b.name = 'your_db/your_table';
 ```
 
-#### 3. 与其他数据结构对比
+### 与其他数据结构对比
 
 | 数据结构 | 等值查询 | 范围查询 | 磁盘友好 | 不选择的原因 |
 |---------|---------|---------|---------|------------|
@@ -163,9 +188,11 @@ WHERE b.name = 'your_db/your_table';
 
 ---
 
-### 三、InnoDB 索引体系
+<a id="s04"></a>
 
-#### 1. 聚簇索引（Clustered Index）
+## 04 · InnoDB 索引体系
+
+### 聚簇索引（Clustered Index）
 
 叶子节点直接存**完整行数据**，每张表**有且仅有一个**聚簇索引。
 
@@ -191,7 +218,7 @@ CREATE TABLE users (
 -- 叶子节点：id 值 + (id, name, email, age) 完整行 ↔ 双向链表
 ```
 
-#### 2. 二级索引（Secondary Index）
+### 二级索引（Secondary Index）
 
 叶子节点存的是**主键值（PK）**，不是行数据。
 
@@ -200,7 +227,7 @@ ALTER TABLE users ADD INDEX idx_name (name);
 -- 叶子节点：name 值 + 主键 id ↔ 双向链表
 ```
 
-#### 3. 回表（Table Lookup）
+### 回表（Table Lookup）
 
 二级索引查到 PK → 再去聚簇索引取完整行 = **两次 B+ 树查找**。
 
@@ -220,7 +247,7 @@ sequenceDiagram
     Note over SI,CI: 回表 = 两次 B+ 树查找
 ```
 
-#### 4. 覆盖索引（Covering Index）
+### 覆盖索引（Covering Index）
 
 查询所需**全部列都在索引中** → 无需回表，直接从索引返回。
 
@@ -243,9 +270,11 @@ EXPLAIN SELECT name, email FROM users WHERE name = 'Alice';
 
 ---
 
-### 四、联合索引与最左前缀
+<a id="s05"></a>
 
-#### 1. 内部结构
+## 05 · 联合索引与最左前缀
+
+### 内部结构
 
 联合索引 `(a, b, c)` 排序规则：**先 a → 再 b → 最后 c**。
 
@@ -254,7 +283,7 @@ EXPLAIN SELECT name, email FROM users WHERE name = 'Alice';
 → a 全局有序 / b 在 a 确定后有序 / c 在 a,b 确定后有序
 ```
 
-#### 2. 最左前缀规则详解
+### 最左前缀规则详解
 
 ```sql
 CREATE TABLE demo (
@@ -285,7 +314,7 @@ EXPLAIN SELECT * FROM demo WHERE b = 2;
 
 > 💡 **核心规则**：遇到**范围查询（>、<、BETWEEN、LIKE）**后，右边的列无法再用索引。等值顺序无所谓（优化器自动调整）。
 
-#### 3. Index Skip Scan（MySQL 8.0+）
+### Index Skip Scan（MySQL 8.0+）
 
 ```sql
 -- 联合索引 idx_gender_age(gender, age)，gender 基数极低（仅 M/F）
@@ -296,7 +325,9 @@ SELECT * FROM users WHERE age = 25;
 
 ---
 
-### 五、索引下推 ICP（Index Condition Pushdown）
+<a id="s06"></a>
+
+## 06 · 索引下推 ICP（Index Condition Pushdown）
 
 MySQL 5.6+ 优化：将部分 WHERE 过滤**下推到存储引擎层**，减少回表。
 
@@ -335,9 +366,11 @@ EXPLAIN SELECT * FROM users WHERE name LIKE '张%' AND age = 20;
 
 ---
 
-### 六、索引失效场景
+<a id="s07"></a>
 
-#### 1. 对索引列使用函数
+## 07 · 索引失效场景
+
+### 对索引列使用函数
 
 ```sql
 -- ❌ YEAR(create_time) 破坏 B+ 树有序性
@@ -346,7 +379,7 @@ SELECT * FROM orders WHERE YEAR(create_time) = 2024;
 SELECT * FROM orders WHERE create_time >= '2024-01-01' AND create_time < '2025-01-01';
 ```
 
-#### 2. 隐式类型转换
+### 隐式类型转换
 
 ```sql
 -- ❌ phone 是 VARCHAR，传入数字 → MySQL 内部 CAST(phone AS SIGNED)
@@ -355,7 +388,7 @@ SELECT * FROM users WHERE phone = 10000000000;
 SELECT * FROM users WHERE phone = '10000000000';
 ```
 
-#### 3. 左模糊（前导通配符）
+### 左模糊（前导通配符）
 
 ```sql
 -- ❌ 前导 % 无法确定搜索起点
@@ -366,7 +399,7 @@ SELECT * FROM users WHERE name LIKE '张%';
 ALTER TABLE users ADD FULLTEXT INDEX ft_name (name);
 ```
 
-#### 4. OR 混合索引列与非索引列
+### OR 混合索引列与非索引列
 
 ```sql
 -- ❌ age 无索引 → 必须全表扫描
@@ -379,7 +412,7 @@ UNION
 SELECT * FROM users WHERE age = 25;
 ```
 
-#### 5. NOT IN / != / <>
+### NOT IN / != / <>
 
 ```sql
 -- ⚠️ 可能失效（取决于数据分布和优化器判断）
@@ -388,7 +421,7 @@ SELECT * FROM users WHERE status != 1;
 SELECT * FROM users WHERE status IN (0, 2, 3);
 ```
 
-#### 6. 列运算
+### 列运算
 
 ```sql
 -- ❌ 对 age 做运算
@@ -410,9 +443,11 @@ SELECT * FROM users WHERE age = 19;
 
 ---
 
-### 七、索引设计原则
+<a id="s08"></a>
 
-#### 1. 高选择性列优先
+## 08 · 索引设计原则
+
+### 高选择性列优先
 
 **选择性** = 不同值数量 / 总行数，越接近 1 越好。
 
@@ -426,7 +461,7 @@ FROM users;
 
 > 选择性高的列适合建索引、放联合索引前面。`gender` 单独建索引几乎无意义。
 
-#### 2. 覆盖索引减少回表
+### 覆盖索引减少回表
 
 ```sql
 -- 高频查询只需 name + email → 建覆盖索引
@@ -435,7 +470,7 @@ SELECT name, email FROM users WHERE name LIKE '张%';
 -- Extra: Using index（零回表）
 ```
 
-#### 3. 避免过度索引
+### 避免过度索引
 
 | 代价 | 说明 |
 |------|------|
@@ -445,7 +480,7 @@ SELECT name, email FROM users WHERE name LIKE '张%';
 
 > 💡 经验：单表索引 **≤ 5~6 个**，联合索引字段 **≤ 5 个**。定期用 `sys.schema_unused_indexes` 清理。
 
-#### 4. 前缀索引（长字符串）
+### 前缀索引（长字符串）
 
 ```sql
 -- 确定合适前缀长度
@@ -459,7 +494,7 @@ ALTER TABLE users ADD INDEX idx_email_pre (email(10));
 -- ⚠️ 前缀索引无法用于覆盖索引和 ORDER BY
 ```
 
-#### 5. 降序索引（MySQL 8.0+）
+### 降序索引（MySQL 8.0+）
 
 ```sql
 CREATE INDEX idx_mixed ON orders (user_id ASC, create_time DESC);
@@ -468,28 +503,34 @@ CREATE INDEX idx_mixed ON orders (user_id ASC, create_time DESC);
 
 ---
 
-### 知识地图
+<a id="s09"></a>
+
+## 09 · 知识地图
 
 | 天数 | 主题 | 笔记链接 | 与本文关联 |
 |-----|------|---------|-----------|
-| Day 1 | **索引与 B+ 树** | 📍 当前文档 | — |
-| Day 2 | 事务与 MVCC | [[Day02-事务与MVCC]] | 索引加锁依赖 B+ 树结构 |
-| Day 3 | 锁机制 | [[Day03-锁机制]] | Record Lock / Gap Lock 作用在索引上 |
-| Day 4 | 慢查询优化 | [[Day05-慢查询优化]] | EXPLAIN 分析索引使用情况 |
-| Day 5 | 分库分表 | [[分库分表]] | 分片键的索引设计 |
-| Day 6 | Redis 核心 | [[Redis核心]] | 跳表 vs B+ 树 |
-| Day 7 | Redis 高可用 | [[Redis高可用]] | 缓存与数据库索引配合 |
-| Day 8 | 消息队列 Kafka | [[消息队列Kafka]] | 消息表索引设计 |
-| Day 9 | 消息队列 RabbitMQ | [[消息队列RabbitMQ]] | 延迟消息与数据库轮询 |
-| Day 10 | IO 模型 | [[IO模型]] | 磁盘 I/O 是索引的底层基础 |
-| Day 11 | 连接池与中间件 | [[连接池与中间件]] | 中间件路由依赖索引优化 |
-| Day 12 | 综合实战 | [[百万并发秒杀系统]] | 秒杀的索引与热点行优化 |
+| 13.01 | **索引与 B+ 树** | 📍 当前文档 | — |
+| 13.02 | 事务与 MVCC | [MySQL 事务与 MVCC](Day02-事务与MVCC.md) | 索引加锁依赖 B+ 树结构 |
+| 13.03 | 锁机制 | [MySQL 锁与并发控制](Day03-锁机制.md) | Record Lock / Gap Lock 作用在索引上 |
+| 13.05 | 慢查询优化 | [MySQL 慢查询与执行计划](Day05-慢查询优化.md) | EXPLAIN 分析索引使用情况 |
+| 13.04 | 分库分表 | [分库分表](Day04-高可用与分库分表.md) | 分片键的索引设计 |
+| 13.06 | Redis 核心 | [Redis核心](Day06-数据结构底层实现.md) | 跳表 vs B+ 树 |
+| 13.07 | Redis 高可用 | [Redis高可用](Day07-持久化与高可用.md) | 缓存与数据库索引配合 |
+| 13.09 | 消息队列 Kafka | [消息队列Kafka](Day09-架构与核心机制.md) | 消息表索引设计 |
+| 13.09 | 消息队列 RabbitMQ | 消息队列RabbitMQ | 延迟消息与数据库轮询 |
+| 03.02 | IO 模型 | [IO模型](../../DevOps/操作系统/IO模型.md) | 磁盘 I/O 是索引的底层基础 |
+| 17.04 | 连接池与中间件 | [连接池与中间件](../Go后端/Day11-Go数据库操作.md) | 中间件路由依赖索引优化 |
+| 15.03 | 综合实战 | [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) | 秒杀的索引与热点行优化 |
 
 ---
 
-> 📝 **Day 1 学习检查清单**：
+> 📝 **13.01 学习检查清单**：
 > - [ ] 能画出 B+ 树结构，说明与 B 树的区别
 > - [ ] 能计算 3 层 B+ 树可存储的数据量
 > - [ ] 能区分聚簇索引和二级索引，说明回表和覆盖索引
 > - [ ] 能列举联合索引最左前缀的 6 种以上场景
 > - [ ] 能说出至少 5 种索引失效场景及修复方法
+
+---
+
+[← 学习路线](../../README.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · MySQL 事务与 MVCC →](Day02-事务与MVCC.md)

@@ -1,13 +1,28 @@
-# Day 10 / 15
+# FlashAttention、前缀缓存与投机解码
 
-## 高级推理优化技术 —— 从 FlashAttention 到 Speculative Decoding
+[首页](../README.md) / [课程目录](../CATALOG.md) / [20 大模型推理原理](../CATALOG.md#unit-20) · 第 10 课
 
-> **关键词**：FlashAttention / Speculative Decoding / Prefix Caching / RadixAttention / MoE / Structured Output / KV Cache 压缩
-> **前置知识**：[[Day04-GPU架构与计算原理]]、[[Day07-PagedAttention与vLLM]]、[[Day08-Continuous Batching与调度]]
+> **学习目标**　按计算、访存和解码步骤区分各项优化的收益。
 
----
+<details>
+<summary>本篇目录 · 10 节</summary>
 
-## 一、本章定位
+- [01 · 本章定位](#s01)
+- [02 · FlashAttention —— 让注意力计算不再是显存瓶颈](#s02)
+- [03 · Speculative Decoding —— 用小模型加速大模型](#s03)
+- [04 · Prefix Caching 与 RadixAttention](#s04)
+- [05 · MoE 推理特殊性](#s05)
+- [06 · Structured Output（结构化输出）](#s06)
+- [07 · KV Cache 压缩与优化](#s07)
+- [08 · 引擎选型：vLLM vs SGLang vs TensorRT-LLM](#s08)
+- [09 · 优化技术总结：什么时候用什么](#s09)
+- [10 · 本章小结](#s10)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 本章定位
 
 第二周收官。前四天从 KV Cache 管理走到多 GPU 并行，把推理引擎骨架拆了个遍。
 今天把"引擎帮你做了、但你最好知道为什么"的高级优化技术串起来。
@@ -33,9 +48,11 @@
 
 ---
 
-## 二、FlashAttention —— 让注意力计算不再是显存瓶颈
+<a id="s02"></a>
 
-### 2.1 问题：标准注意力的显存灾难
+## 02 · FlashAttention —— 让注意力计算不再是显存瓶颈
+
+### 问题：标准注意力的显存灾难
 
 标准实现会在 HBM（显存）中创建完整的 N x N 注意力矩阵：
 
@@ -47,9 +64,9 @@
 上下文翻倍，显存翻四倍 —— 经典 O(N^2) 问题。
 DevOps 类比：把所有日志一次性加载到内存再分析，量大了直接 OOM。
 
-### 2.2 核心思路：分块计算 + SRAM
+### 核心思路：分块计算 + SRAM
 
-回忆 Day04 的 GPU 存储层次：
+回忆 20.04 的 GPU 存储层次：
 
 ```
 +------------------+
@@ -101,7 +118,7 @@ FlashAttention 一次只算一个小块（Tile）：
 FlashAttention 用 **Online Softmax** 巧妙支持分块计算 ——
 每处理一块就更新当前的最大值和求和，最后得到正确结果。
 
-### 2.3 效果与演进
+### 效果与演进
 
 ```
                   标准注意力    FlashAttention
@@ -122,9 +139,11 @@ FA3 (2024): H100 FP8 + 异步计算/搬运重叠
 
 ---
 
-## 三、Speculative Decoding —— 用小模型加速大模型
+<a id="s03"></a>
 
-### 3.1 问题：Decode 的低效
+## 03 · Speculative Decoding —— 用小模型加速大模型
+
+### 问题：Decode 的低效
 
 Decode 一次生成一个 token，串行执行，GPU 大量空闲（memory-bound）。
 
@@ -135,7 +154,7 @@ GPU: [算token1]--等--[算token2]--等--[算token3]--等--[算token4]
       每次只算1个    GPU 大量空闲    串行瓶颈       效率低下
 ```
 
-### 3.2 核心思路：猜测 + 验证
+### 核心思路：猜测 + 验证
 
 ```
 角色：Draft Model (1B, 快但不准) + Target Model (70B, 慢但准)
@@ -156,7 +175,7 @@ GPU: [算token1]--等--[算token2]--等--[算token3]--等--[算token4]
 DevOps 类比：初级运维批量准备 5 个变更，高级运维一次审批，
 前 3 个通过、第 4 个改、第 5 个废 —— 比逐个审批快得多。
 
-### 3.3 加速效果
+### 加速效果
 
 ```
 一轮耗时 = T_draft + T_verify
@@ -164,7 +183,7 @@ DevOps 类比：初级运维批量准备 5 个变更，高级运维一次审批�
 实际加速：1.5x - 3x
 ```
 
-### 3.4 使用条件
+### 使用条件
 
 ```
 适合：延迟敏感 / 输出可预测（代码补全）/ 单请求场景
@@ -182,9 +201,11 @@ python -m vllm.entrypoints.openai.api_server \
 
 ---
 
-## 四、Prefix Caching 与 RadixAttention
+<a id="s04"></a>
 
-### 4.1 Prefix Caching 回顾
+## 04 · Prefix Caching 与 RadixAttention
+
+### Prefix Caching 回顾
 
 多请求共享系统提示词 -> 缓存前缀 KV Cache 复用，省掉重复 prefill。
 
@@ -194,7 +215,7 @@ python -m vllm.entrypoints.openai.api_server \
 有缓存: 请求2 [命中!]+[问题B]  只 prefill 问题B
 ```
 
-### 4.2 SGLang RadixAttention：更聪明的缓存
+### SGLang RadixAttention：更聪明的缓存
 
 vLLM 做精确前缀匹配。SGLang 用 **Radix Tree（基数树）** 实现最长公共前缀匹配。
 
@@ -217,9 +238,9 @@ Radix Tree:
   RadixAttention:      命中 [系统提示]+[问题1]+[回答1] 全部！
 ```
 
-缓存淘汰用 LRU，和 Redis 的淘汰策略一模一样（参见 [[内存管理]]）。
+缓存淘汰用 LRU，和 Redis 的淘汰策略一模一样（参见 [内存管理](../DevOps/操作系统/内存管理.md)）。
 
-### 4.3 何时有效
+### 何时有效
 
 ```
 效果好: 长系统提示 / RAG 共享上下文 / 多轮对话 / 代码补全共享文件
@@ -234,9 +255,11 @@ Radix Tree:
 
 ---
 
-## 五、MoE 推理特殊性
+<a id="s05"></a>
 
-### 5.1 MoE 架构要点
+## 05 · MoE 推理特殊性
+
+### MoE 架构要点
 
 N 个 Expert 每层只激活 K 个（K << N）。总参数大，激活参数小。
 
@@ -260,14 +283,14 @@ MoE 模型:   输入 -> [Router 路由] -> 只激活 K 个 Expert -> 输出
   每 token 计算量 = K 个 Expert（小）
 ```
 
-以 DeepSeek-V3（参见 [[千卡AI训练集群调度]]）为例：
+以 DeepSeek-V3（参见 [千卡AI训练集群调度](../DevOps/系统设计/千卡AI训练集群调度.md)）为例：
 
 ```
 总参数 671B / 激活参数 37B / 256 Expert 激活 8 个
 = 256 个专家团队全部待命，但每个问题只派 8 个干活
 ```
 
-### 5.2 推理挑战
+### 推理挑战
 
 ```
 挑战 1 -- 显存: 全部 Expert 必须驻留显存
@@ -282,7 +305,7 @@ MoE 模型:   输入 -> [Router 路由] -> 只激活 K 个 Expert -> 输出
   类比: K8s 某个 Pod 被打满，其他空闲
 ```
 
-### 5.3 部署要点
+### 部署要点
 
 ```
 MoE 部署决策 Q&A：
@@ -302,14 +325,16 @@ MoE 部署决策 Q&A：
 
 ---
 
-## 六、Structured Output（结构化输出）
+<a id="s06"></a>
 
-### 6.1 问题
+## 06 · Structured Output（结构化输出）
+
+### 问题
 
 你要 JSON，模型给你自然语言或非法 JSON -> `json.loads()` 崩溃。
 DevOps 场景：自动化流水线需要结构化数据，格式错了 pipeline 全废。
 
-### 6.2 约束采样
+### 约束采样
 
 ```
 每步解码时根据语法规则 mask 掉非法 token：
@@ -322,7 +347,7 @@ mask 后:   "18"=0.8   X         X          X        "25"=0.2
 -> 保证输出格式正确
 ```
 
-### 6.3 引擎支持
+### 引擎支持
 
 ```
 vLLM:  --guided-decoding-backend outlines / lm-format-enforcer（可用但非最快）
@@ -357,16 +382,18 @@ API 调用示例（OpenAI 兼容格式）：
 
 ---
 
-## 七、KV Cache 压缩与优化
+<a id="s07"></a>
 
-### 7.1 方案谱系
+## 07 · KV Cache 压缩与优化
+
+### 方案谱系
 
 ```
 保守 <--------------------------------------------> 激进
-FP8量化(Day05)  Sliding Window   Token Eviction   StreamingLLM
+FP8量化(20.05)  Sliding Window   Token Eviction   StreamingLLM
 ```
 
-### 7.2 Sliding Window Attention
+### Sliding Window Attention
 
 只关注最近 W 个 token，KV Cache 大小固定为 W：
 
@@ -397,7 +424,7 @@ Sliding Window (W=4)：只关注最近 W 个
   实际: Mistral-7B / Mixtral 使用 W=4096
 ```
 
-### 7.3 StreamingLLM
+### StreamingLLM
 
 更激进：只保留 attention sink（前几个 token）+ 最近 token。
 
@@ -417,7 +444,7 @@ Sliding Window (W=4)：只关注最近 W 个
   KV Cache 固定 = sink_size + recent_size -> 可处理无限长输入流
 ```
 
-### 7.4 部署影响
+### 部署影响
 
 ```
 Sliding Window: Mistral/Mixtral 自动启用，模型架构决定，无需配置
@@ -427,12 +454,14 @@ Token Eviction: 学术活跃，工程落地少，未来可能成标配
 
 ---
 
-## 八、引擎选型：vLLM vs SGLang vs TensorRT-LLM
+<a id="s08"></a>
 
-经过 Day06 到 Day10 的学习，你已理解推理引擎的所有核心模块。
-现在做全面对比，帮你在实际项目中做选型（参见 [[大模型推理平台]]）。
+## 08 · 引擎选型：vLLM vs SGLang vs TensorRT-LLM
 
-### 8.1 功能对比
+经过 20.06 到 20.10 的学习，你已理解推理引擎的所有核心模块。
+现在做全面对比，帮你在实际项目中做选型（参见 [大模型推理平台](../DevOps/系统设计/大模型推理平台.md)）。
+
+### 功能对比
 
 ```
 +------------------+----------------+-----------------+------------------+
@@ -451,7 +480,7 @@ Token Eviction: 学术活跃，工程落地少，未来可能成标配
 +------------------+----------------+-----------------+------------------+
 ```
 
-### 8.2 选型决策树
+### 选型决策树
 
 ```
 通用 LLM 服务             --> vLLM（稳定、文档全、坑少）
@@ -462,7 +491,7 @@ NVIDIA 硬件+极致延迟      --> TensorRT-LLM（编译优化最好）
 不确定                    --> 从 vLLM 开始，遇瓶颈再换
 ```
 
-### 8.3 性能特征
+### 性能特征
 
 ```
 吞吐量:           TRT-LLM >= SGLang ~= vLLM（差距 10-20%）
@@ -474,9 +503,11 @@ TTFT:             TRT-LLM < SGLang(有缓存) < vLLM
 
 ---
 
-## 九、优化技术总结：什么时候用什么
+<a id="s09"></a>
 
-### 9.1 速查表
+## 09 · 优化技术总结：什么时候用什么
+
+### 速查表
 
 ```
 +---------------------+------------------------+----------------------------+
@@ -495,7 +526,7 @@ TTFT:             TRT-LLM < SGLang(有缓存) < vLLM
 +---------------------+------------------------+----------------------------+
 ```
 
-### 9.2 场景组合建议
+### 场景组合建议
 
 ```
 场景 1: 通用聊天 (8B, 单GPU)
@@ -516,16 +547,18 @@ TTFT:             TRT-LLM < SGLang(有缓存) < vLLM
 
 ---
 
-## 十、本章小结
+<a id="s10"></a>
 
-### 10.1 第二周完成
+## 10 · 本章小结
+
+### 第二周完成
 
 ```
-Day06: KV Cache 与显存管理     -> 显存的主要消耗
-Day07: PagedAttention 与 vLLM  -> 高效管理 KV Cache
-Day08: Continuous Batching     -> 提高 GPU 吞吐
-Day09: 多 GPU 并行             -> 突破单 GPU 限制
-Day10: 高级优化技术            -> 引擎加速技巧 + 选型
+20.06: KV Cache 与显存管理     -> 显存的主要消耗
+20.07: PagedAttention 与 vLLM  -> 高效管理 KV Cache
+20.08: Continuous Batching     -> 提高 GPU 吞吐
+20.09: 多 GPU 并行             -> 突破单 GPU 限制
+20.10: 高级优化技术            -> 引擎加速技巧 + 选型
 
 问题 -> 方案 速查：
   显存不够 -> 量化 / PagedAttention / KV Cache 压缩
@@ -536,7 +569,7 @@ Day10: 高级优化技术            -> 引擎加速技巧 + 选型
   重复计算 -> Prefix Caching / RadixAttention
 ```
 
-### 10.2 核心洞察
+### 核心洞察
 
 ```
 优化的本质是资源交换，没有免费午餐：
@@ -548,19 +581,6 @@ Day10: 高级优化技术            -> 引擎加速技巧 + 选型
   Sliding Window:       信息截断 换 固定显存消耗
 ```
 
-### 10.3 下周预告
-
-```
-Week 3 (Day11-15): 部署与生产工程
-  Day11: 模型部署实战 -- 从模型文件到可用 API
-  Day12: 生产环境运维 -- 监控、告警、弹性伸缩
-  Day13: 性能调优实战 -- benchmark 驱动的参数调优
-  Day14: 安全与合规 -- 模型服务的安全考量
-  Day15: 综合实战与复习
-  不再讲原理，全部动手实操。准备好你的 GPU 服务器！
-```
-
 ---
 
-> **Day10 完成。** 第二周理论学习结束。你已具备完整的 LLM 推理引擎知识体系。
-> 下周把这些知识变成可运行的服务。
+[← 上一篇 · 多卡推理与并行策略](Day09-多卡推理与并行策略.md) · [本单元目录](../CATALOG.md#unit-20) · [下一篇 · 推理引擎部署与参数配置 →](Day11-推理引擎部署实战.md)

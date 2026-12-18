@@ -1,10 +1,31 @@
-## Gin 框架实战指南
+# Gin 路由与中间件
 
-> Gin 是 Go 生态中最流行的 HTTP 框架，基于 radix tree 路由实现高性能请求分发。它在 [[Day08-net-http标准库]] 之上提供了路由分组、中间件链、请求绑定等生产级特性。掌握 Gin 需要同时理解 [[Day12-Go中间件集成]]（日志/认证/限流）和 [[Day13-Go项目结构与工程化]]（分层架构设计）。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [17 Go 服务开发与部署](../../CATALOG.md#unit-17) · 第 02 课
+
+> **学习目标**　鉴权失败时，如何阻止后续处理器继续执行？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 为什么选择 Gin](#s01)
+- [02 · 中间件链实现原理](#s02)
+- [03 · 请求绑定与验证](#s03)
+- [04 · 统一响应包装](#s04)
+- [05 · JWT 认证中间件](#s05)
+- [06 · 项目分层结构](#s06)
+- [07 · 路由分组与中间件挂载](#s07)
+- [08 · 优雅关闭](#s08)
+- [09 · 错误处理与 Recovery](#s09)
+
+</details>
+
+> Gin 是 Go 生态中最流行的 HTTP 框架，基于 radix tree 路由实现高性能请求分发。它在 [net/http 请求处理与连接复用](Day08-net-http标准库.md) 之上提供了路由分组、中间件链、请求绑定等生产级特性。掌握 Gin 需要同时理解 [Go 与消息队列、缓存集成](Day12-Go中间件集成.md)（日志/认证/限流）和 [Go 项目分层与工程化](Day13-Go项目结构与工程化.md)（分层架构设计）。
 
 ---
 
-### 一、为什么选择 Gin
+<a id="s01"></a>
+
+## 01 · 为什么选择 Gin
 
 ```mermaid
 graph LR
@@ -23,7 +44,9 @@ graph LR
 | 路由分组 | 不支持 | `Group()` | 支持按前缀和中间件分组 |
 | 性能 | 基准 | ~40x 更快 | httprouter 基础上优化 |
 
-### 二、中间件链实现原理
+<a id="s02"></a>
+
+## 02 · 中间件链实现原理
 
 ```mermaid
 sequenceDiagram
@@ -70,7 +93,9 @@ func (c *Context) AbortWithStatusJSON(code int, obj interface{}) {
 }
 ```
 
-### 三、请求绑定与验证
+<a id="s03"></a>
+
+## 03 · 请求绑定与验证
 
 ```go
 // 请求模型定义（使用 validator 标签）
@@ -123,7 +148,9 @@ func GetUser(c *gin.Context) {
 }
 ```
 
-### 四、统一响应包装
+<a id="s04"></a>
+
+## 04 · 统一响应包装
 
 ```go
 // 统一响应结构体
@@ -164,7 +191,9 @@ func GetUserHandler(c *gin.Context) {
 }
 ```
 
-### 五、JWT 认证中间件
+<a id="s05"></a>
+
+## 05 · JWT 认证中间件
 
 ```go
 func JWTAuthMiddleware(secret string) gin.HandlerFunc {
@@ -198,7 +227,9 @@ func JWTAuthMiddleware(secret string) gin.HandlerFunc {
 }
 ```
 
-### 六、项目分层结构
+<a id="s06"></a>
+
+## 06 · 项目分层结构
 
 ```mermaid
 graph TB
@@ -241,7 +272,9 @@ project/
 └── go.mod
 ```
 
-### 七、路由分组与中间件挂载
+<a id="s07"></a>
+
+## 07 · 路由分组与中间件挂载
 
 ```go
 func SetupRouter(engine *gin.Engine) {
@@ -276,7 +309,9 @@ func SetupRouter(engine *gin.Engine) {
 }
 ```
 
-### 八、优雅关闭
+<a id="s08"></a>
+
+## 08 · 优雅关闭
 
 ```go
 func main() {
@@ -313,7 +348,9 @@ func main() {
 }
 ```
 
-### 九、错误处理与 Recovery
+<a id="s09"></a>
+
+## 09 · 错误处理与 Recovery
 
 ```go
 // 自定义 Recovery 中间件，捕获 panic 并返回 JSON 格式错误
@@ -336,3 +373,7 @@ func CustomRecovery() gin.HandlerFunc {
     }
 }
 ```
+
+---
+
+[← 上一篇 · net/http 请求处理与连接复用](Day08-net-http标准库.md) · [本单元目录](../../CATALOG.md#unit-17) · [下一篇 · gRPC 与 Protobuf 接口设计 →](Day10-gRPC与Protobuf.md)

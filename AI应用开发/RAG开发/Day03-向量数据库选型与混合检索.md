@@ -1,11 +1,26 @@
-## Day 03 - 向量数据库选型与混合检索
+# 向量数据库与混合检索
 
-> **前置知识**: Day 01 RAG Pipeline、Day 02 Embedding 基础、余弦相似度
-> **核心关键词**: 向量数据库、HNSW、IVF、ANN、BM25、混合检索、RRF
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [23 RAG 检索与评估](../../CATALOG.md#unit-23) · 第 03 课
 
----
+> **学习目标**　如何兼顾精确关键词匹配和语义相似度？
 
-### 1. 向量数据库 vs 传统数据库
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 向量数据库 vs 传统数据库](#s01)
+- [02 · 为什么需要专用向量数据库？](#s02)
+- [03 · ANN 算法详解](#s03)
+- [04 · 向量数据库选型对比 (2025)](#s04)
+- [05 · 向量数据库选型决策树](#s05)
+- [06 · 混合检索 (Hybrid Search) 深度解析](#s06)
+- [07 · 完整代码示例：Qdrant 混合检索](#s07)
+- [08 · 知识地图总结](#s08)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 向量数据库 vs 传统数据库
 
 ```
 传统数据库 (MySQL/PostgreSQL):
@@ -31,7 +46,9 @@
 
 ---
 
-### 2. 为什么需要专用向量数据库？
+<a id="s02"></a>
+
+## 02 · 为什么需要专用向量数据库？
 
 > **暴力搜索 (Brute-Force)**: 计算查询向量与每一个存储向量的距离，取 Top-K
 > 精确但**极慢**。当数据量大时完全不可用。
@@ -49,9 +66,11 @@
 
 ---
 
-### 3. ANN 算法详解
+<a id="s03"></a>
 
-#### 3.1 HNSW (Hierarchical Navigable Small World)
+## 03 · ANN 算法详解
+
+### HNSW (Hierarchical Navigable Small World)
 
 > **最主流的 ANN 算法**，几乎所有向量数据库默认使用
 
@@ -104,7 +123,7 @@ vector_config = VectorParams(
 > - 数据量 > 10M: M=48~64, ef_construction=512
 > - ef_search 在查询时动态调整，精度要求高时设大
 
-#### 3.2 IVF (Inverted File Index)
+### IVF (Inverted File Index)
 
 > **核心思想**: 先用 K-Means 将向量空间划分为多个聚类 (Voronoi cells)，
 > 查询时只在最近的几个聚类中搜索
@@ -143,7 +162,7 @@ vector_config = VectorParams(
 | nlist    | 聚类数量        | √N ~ 4×√N        | 越大→搜索越快，训练越慢     |
 | nprobe   | 查询时搜索的聚类数   | nlist×5%~10%     | 越大→精度越高，速度越慢     |
 
-#### 3.3 DiskANN (Microsoft, 2019)
+### DiskANN (Microsoft, 2019)
 
 > **核心创新**: 将图索引存储在 **磁盘** 上而非全部加载到内存
 
@@ -163,7 +182,7 @@ DiskANN:
 | 支持十亿级别数据        | 需要 SSD 存储          |
 | 成本大幅降低           | 构建索引较慢            |
 
-#### 3.4 ANN 算法对比
+### ANN 算法对比
 
 | 算法       | 时间复杂度        | 内存占用   | 召回率    | 适用场景           |
 |----------|--------------|--------|--------|----------------|
@@ -175,7 +194,9 @@ DiskANN:
 
 ---
 
-### 4. 向量数据库选型对比 (2025)
+<a id="s04"></a>
+
+## 04 · 向量数据库选型对比 (2025)
 
 | 特性         | Pinecone    | Weaviate    | Qdrant      | Milvus      | pgvector    | ChromaDB    |
 |------------|-------------|-------------|-------------|-------------|-------------|-------------|
@@ -188,7 +209,7 @@ DiskANN:
 | 适合阶段       | 生产          | 生产         | 生产         | 超大规模生产    | 已有 PG 场景   | 原型/学习      |
 | 学习曲线       | 低            | 中          | 中          | 高          | 低 (会SQL)    | 极低         |
 
-#### 4.1 Pinecone — 全托管向量数据库
+### Pinecone — 全托管向量数据库
 
 ```
 优势:
@@ -206,7 +227,7 @@ DiskANN:
 适用: 快速上线、不想运维、预算充足的团队
 ```
 
-#### 4.2 Weaviate — 混合搜索先驱
+### Weaviate — 混合搜索先驱
 
 ```
 优势:
@@ -223,7 +244,7 @@ DiskANN:
 适用: 需要混合搜索、GraphQL 生态的团队
 ```
 
-#### 4.3 Qdrant — Rust 高性能
+### Qdrant — Rust 高性能
 
 ```
 优势:
@@ -240,7 +261,7 @@ DiskANN:
 适用: 追求性能、需要复杂过滤的场景
 ```
 
-#### 4.4 Milvus — 十亿级规模
+### Milvus — 十亿级规模
 
 ```
 优势:
@@ -258,7 +279,7 @@ DiskANN:
 适用: 数据量过亿、需要分布式部署的场景
 ```
 
-#### 4.5 pgvector — SQL 用户的最爱
+### pgvector — SQL 用户的最爱
 
 ```
 优势:
@@ -298,7 +319,7 @@ ORDER BY embedding <=> '[0.023, -0.014, ...]'::vector
 LIMIT 5;
 ```
 
-#### 4.6 ChromaDB — 原型神器
+### ChromaDB — 原型神器
 
 ```
 优势:
@@ -318,7 +339,9 @@ LIMIT 5;
 
 ---
 
-### 5. 向量数据库选型决策树
+<a id="s05"></a>
+
+## 05 · 向量数据库选型决策树
 
 ```
 你的数据规模是多少？
@@ -341,9 +364,11 @@ LIMIT 5;
 
 ---
 
-### 6. 混合检索 (Hybrid Search) 深度解析
+<a id="s06"></a>
 
-#### 6.1 为什么需要混合检索？
+## 06 · 混合检索 (Hybrid Search) 深度解析
+
+### 为什么需要混合检索？
 
 ```
 场景: 用户搜索 "Python 3.12 新增的 match 语句"
@@ -377,7 +402,7 @@ LIMIT 5;
   精确匹配弱               语义理解弱
 ```
 
-#### 6.2 BM25 算法核心公式
+### BM25 算法核心公式
 
 > **BM25 (Best Matching 25)**: 经典的关键词检索算法，TF-IDF 的改进版
 
@@ -404,7 +429,7 @@ BM25(t,d) = ──────────────────────�
   ④ k₁ 控制词频的饱和速度 (出现10次 vs 100次差别不该太大)
 ```
 
-#### 6.3 RRF (Reciprocal Rank Fusion) 融合算法
+### RRF (Reciprocal Rank Fusion) 融合算法
 
 > **RRF**: 将多路检索结果按排名融合，简单高效
 
@@ -441,7 +466,7 @@ RRF 计算 (k=60):
   → 文档 C 虽然向量检索排第3，但 BM25 排第1，融合后排第二
 ```
 
-#### 6.4 加权融合 (Weighted Alpha) — RRF 的替代方案
+### 加权融合 (Weighted Alpha) — RRF 的替代方案
 
 ```python
 """加权融合: score = alpha * dense + (1-alpha) * sparse"""
@@ -472,7 +497,7 @@ def weighted_hybrid(dense_results, sparse_results, alpha=0.7):
 
 > **选择建议**: RRF 更稳健（不依赖分数分布），加权融合更灵活（可按业务调优 alpha）。
 
-#### 6.5 SPLADE: 学习型稀疏嵌入
+### SPLADE: 学习型稀疏嵌入
 
 ```
 传统 BM25 vs SPLADE:
@@ -510,7 +535,7 @@ def encode_splade(text: str) -> dict:
     return {tokenizer.decode([idx]): weights[idx].item() for idx in non_zero}
 ```
 
-#### 6.6 2025 混合检索共识数据
+### 2025 混合检索共识数据
 
 > **行业实测数据表明**: 混合检索 vs 纯向量检索
 
@@ -526,7 +551,9 @@ def encode_splade(text: str) -> dict:
 
 ---
 
-### 7. 完整代码示例：Qdrant 混合检索
+<a id="s07"></a>
+
+## 07 · 完整代码示例：Qdrant 混合检索
 
 ```python
 """
@@ -662,7 +689,9 @@ if __name__ == "__main__":
 
 ---
 
-### 9. 知识地图总结
+<a id="s08"></a>
+
+## 08 · 知识地图总结
 
 ```
 向量数据库与混合检索
@@ -692,5 +721,6 @@ if __name__ == "__main__":
     └── 监控指标体系
 ```
 
-> **下一天预告**: Day 04 将深入检索优化策略，包括 Query Rewriting、HyDE、
-> Multi-Query、Reranking (Cross-Encoder) 等 Advanced RAG 核心技术。
+---
+
+[← 上一篇 · 文本分块与嵌入模型选型](Day02-文本分块与Embedding模型选型.md) · [本单元目录](../../CATALOG.md#unit-23) · [下一篇 · 检索重排与查询优化 →](Day04-Reranking与高级检索策略.md)

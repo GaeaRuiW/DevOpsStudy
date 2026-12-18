@@ -1,11 +1,32 @@
-## ORM 与数据库交互 —— SQLAlchemy / Django ORM / N+1 / 连接池
+# Python ORM 与数据库访问
 
->
-> **关联主题**：[[Day04-并发编程]]、[[Day05-Web框架深度]]、[[数据库原理]]、[[SQL优化]]、[[Day03-迭代器生成器与协程]]
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [19 Python 后端开发](../../CATALOG.md#unit-19) · 第 06 课
+
+> **学习目标**　如何发现并消除列表查询中的 N+1 次数据库访问？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景图](#s01)
+- [02 · SQLAlchemy 架构（重点）](#s02)
+- [03 · N+1 查询问题](#s03)
+- [04 · Django ORM 深度](#s04)
+- [05 · 连接池](#s05)
+- [06 · 数据库迁移](#s06)
+- [07 · 异步数据库](#s07)
+- [08 · ORM 性能优化清单](#s08)
+- [09 · ORM vs Raw SQL 的选型](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　[Python 线程、进程与 asyncio](Day04-并发编程.md)、[FastAPI、Django 与 Flask](Day05-Web框架深度.md)、[数据库原理](../数据库与中间件/Day01-索引与B+树.md)、[SQL优化](../数据库与中间件/Day05-慢查询优化.md)、[Python 迭代器、生成器与协程](Day03-迭代器生成器与协程.md)
 
 ---
 
-### 零、全景图
+<a id="s01"></a>
+
+## 01 · 全景图
 
 ```mermaid
 graph TB
@@ -42,9 +63,11 @@ graph TB
 
 ---
 
-### 一、SQLAlchemy 架构（重点）
+<a id="s02"></a>
 
-#### 1. 双层架构：Core vs ORM
+## 02 · SQLAlchemy 架构（重点）
+
+### 双层架构：Core vs ORM
 
 | 维度 | Core（SQL Expression Language） | ORM（Object Relational Mapper） |
 |------|------|------|
@@ -54,7 +77,7 @@ graph TB
 | **性能** | 接近 Raw SQL | 有 identity map 开销 |
 | **灵活度** | 高，直接操控 SQL 结构 | 中，抽象换便利 |
 
-#### 2. 引擎与连接的分层
+### 引擎与连接的分层
 
 ```mermaid
 graph LR
@@ -71,7 +94,7 @@ graph LR
     style TXN fill:#f8d7da,stroke:#c0392b
 ```
 
-#### 3. Engine 参数详解
+### Engine 参数详解
 
 ```python
 from sqlalchemy import create_engine
@@ -88,7 +111,7 @@ engine = create_engine(
 # 总并发连接上限 = pool_size + max_overflow = 15
 ```
 
-#### 4. Core：SQL Expression Language
+### Core：SQL Expression Language
 
 ```python
 from sqlalchemy import MetaData, Table, Column, Integer, String, select, insert
@@ -113,7 +136,7 @@ update(users).where(users.c.id == 1).values(name="Alice_v2")
 delete(users).where(users.c.id == 1)
 ```
 
-#### 5. ORM：Model 定义 + 关系映射
+### ORM：Model 定义 + 关系映射
 
 ```python
 from sqlalchemy import ForeignKey, String
@@ -137,7 +160,7 @@ class Post(Base):
     author: Mapped["User"] = relationship(back_populates="posts")       # 多对一
 ```
 
-#### 6. Session 生命周期
+### Session 生命周期
 
 ```
 Session()  →  add(obj)  →  flush()  →  commit()  →  close()
@@ -159,7 +182,7 @@ ScopedSession = scoped_session(SessionLocal)
 # 每线程同一个 Session；请求结束调 ScopedSession.remove()
 ```
 
-#### 7. CRUD 操作
+### CRUD 操作
 
 ```python
 with SessionLocal() as session, session.begin():
@@ -182,9 +205,11 @@ with SessionLocal() as session, session.begin():
 
 ---
 
-### 二、N+1 查询问题
+<a id="s03"></a>
 
-#### 1. 什么是 N+1
+## 03 · N+1 查询问题
+
+### 什么是 N+1
 
 查父表 1 次拿 N 条 → 每条访问子表 1 次 → 共 **1+N** 次 SQL。N=1000 就是 1001 次！
 
@@ -197,7 +222,7 @@ with SessionLocal() as session:
 # 100 个 user → 101 次 SQL！
 ```
 
-#### 2. SQLAlchemy 解决方案
+### SQLAlchemy 解决方案
 
 ```python
 from sqlalchemy.orm import joinedload, subqueryload, selectinload
@@ -218,7 +243,7 @@ session.query(User).options(selectinload(User.posts)).all()
 posts: Mapped[list["Post"]] = relationship(back_populates="author", lazy="selectin")
 ```
 
-#### 3. Django ORM 解决方案
+### Django ORM 解决方案
 
 ```python
 # ① select_related —— JOIN（ForeignKey / OneToOne，正向关系）
@@ -236,7 +261,7 @@ authors = Author.objects.prefetch_related(
 ).all()
 ```
 
-#### 4. 加载策略对比
+### 加载策略对比
 
 | 策略 | SQL 次数 | 适用关系 | 优点 | 缺点 |
 |------|---------|---------|------|------|
@@ -245,7 +270,7 @@ authors = Author.objects.prefetch_related(
 | **selectinload** / `prefetch_related` | 2 | 一对多/多对多 | IN 查询、性能最好 | IN 列表过长需分批 |
 | **lazy="select"**（默认） | 1+N | 全部 | 延迟加载 | N+1 灾难 |
 
-#### 5. 检测 N+1
+### 检测 N+1
 
 ```python
 # SQLAlchemy: echo=True
@@ -259,9 +284,11 @@ NPLUSONE_RAISE = True  # 检测到 N+1 直接抛异常
 
 ---
 
-### 三、Django ORM 深度
+<a id="s04"></a>
 
-#### 1. QuerySet 惰性求值
+## 04 · Django ORM 深度
+
+### QuerySet 惰性求值
 
 ```python
 # 以下 3 行不产生 SQL！
@@ -276,7 +303,7 @@ for book in qs:    # 迭代
     print(book)
 ```
 
-#### 2. QuerySet 缓存
+### QuerySet 缓存
 
 ```python
 qs = Book.objects.all()
@@ -288,7 +315,7 @@ qs[0]   # 触发 SQL
 qs[0]   # 又触发！—— 先 list() 再索引
 ```
 
-#### 3. 按需加载字段
+### 按需加载字段
 
 ```python
 Book.objects.values("id", "title")              # → 字典列表
@@ -297,7 +324,7 @@ Book.objects.only("id", "title")                 # 延迟加载其他字段
 Book.objects.defer("content")                    # 排除大文本字段
 ```
 
-#### 4. 聚合与注解
+### 聚合与注解
 
 ```python
 from django.db.models import Count, Avg, F, Q, Subquery, OuterRef
@@ -322,7 +349,7 @@ newest = Book.objects.filter(author=OuterRef("pk")).order_by("-pub_date").values
 Author.objects.annotate(latest_book=Subquery(newest))
 ```
 
-#### 5. Raw SQL 与事务
+### Raw SQL 与事务
 
 ```python
 # Raw SQL
@@ -345,13 +372,15 @@ def transfer(from_id, to_id, amount):
 
 ---
 
-### 四、连接池
+<a id="s05"></a>
 
-#### 1. 为什么需要连接池
+## 05 · 连接池
+
+### 为什么需要连接池
 
 每次新建连接：TCP 握手 ~1ms + TLS ~5ms + 认证 ~5ms + 内存分配 ~10ms ≈ **20-50ms**。连接池预建连接，借出-归还复用。
 
-#### 2. SQLAlchemy 连接池类型
+### SQLAlchemy 连接池类型
 
 | 池类型 | 说明 | 适用场景 |
 |--------|------|---------|
@@ -359,7 +388,7 @@ def transfer(from_id, to_id, amount):
 | **NullPool** | 不池化，每次新建 | Serverless / Lambda |
 | **StaticPool** | 全局单连接 | SQLite / 单线程测试 |
 
-#### 3. 关键参数
+### 关键参数
 
 ```python
 engine = create_engine(
@@ -372,7 +401,7 @@ engine = create_engine(
 )
 ```
 
-#### 4. 连接池生命周期
+### 连接池生命周期
 
 ```mermaid
 graph LR
@@ -389,7 +418,7 @@ graph LR
     style DISCARD fill:#f8d7da,stroke:#c0392b
 ```
 
-#### 5. Django & asyncpg 连接池
+### Django & asyncpg 连接池
 
 ```python
 # Django — settings.py
@@ -412,7 +441,7 @@ async with pool.acquire() as conn:
     rows = await conn.fetch("SELECT * FROM users WHERE id = $1", 42)
 ```
 
-#### 6. 生产调优
+### 生产调优
 
 ```
 pool_size = 2 × CPU_cores + 1（IO 密集）
@@ -426,9 +455,11 @@ pool_size = 2 × CPU_cores + 1（IO 密集）
 
 ---
 
-### 五、数据库迁移
+<a id="s06"></a>
 
-#### 1. Alembic（SQLAlchemy 配套）
+## 06 · 数据库迁移
+
+### Alembic（SQLAlchemy 配套）
 
 ```bash
 alembic init migrations
@@ -452,7 +483,7 @@ def downgrade():
     op.drop_table("users")
 ```
 
-#### 2. Django Migrations
+### Django Migrations
 
 ```bash
 python manage.py makemigrations app_name   # 生成
@@ -461,7 +492,7 @@ python manage.py sqlmigrate app_name 0001  # 查看 SQL
 python manage.py showmigrations            # 查看状态
 ```
 
-#### 3. 零停机迁移原则
+### 零停机迁移原则
 
 ```
 ✅ 加列: ADD COLUMN NULL → 部署新代码 → 回填数据 → 加约束
@@ -470,7 +501,7 @@ python manage.py showmigrations            # 查看状态
 ❌ 危险: MODIFY COLUMN（锁全表）/ DROP（老代码还在读）/ RENAME TABLE
 ```
 
-#### 4. Alembic vs Django Migrations
+### Alembic vs Django Migrations
 
 | 维度 | Alembic | Django Migrations |
 |------|---------|-------------------|
@@ -482,9 +513,11 @@ python manage.py showmigrations            # 查看状态
 
 ---
 
-### 六、异步数据库
+<a id="s07"></a>
 
-#### 1. SQLAlchemy 2.0 async
+## 07 · 异步数据库
+
+### SQLAlchemy 2.0 async
 
 ```python
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
@@ -500,7 +533,7 @@ async def get_user(user_id: int) -> User | None:
         return result.scalar_one_or_none()
 ```
 
-#### 2. asyncpg & Tortoise ORM
+### asyncpg & Tortoise ORM
 
 ```python
 # asyncpg —— PostgreSQL 原生异步，二进制协议，性能极高（比 psycopg2 快 2-3x）
@@ -518,7 +551,7 @@ await Tortoise.init(db_url="asyncpg://...", modules={"models": ["__main__"]})
 user = await User.create(name="Alice", email="alice@example.com")
 ```
 
-#### 3. FastAPI + SQLAlchemy 2.0 async 完整示例
+### FastAPI + SQLAlchemy 2.0 async 完整示例
 
 ```python
 from fastapi import FastAPI, Depends, HTTPException
@@ -546,7 +579,9 @@ async def read_user(user_id: int, session: AsyncSession = Depends(get_session)):
 
 ---
 
-### 七、ORM 性能优化清单
+<a id="s08"></a>
+
+## 08 · ORM 性能优化清单
 
 | 优化项 | 做法 | 效果 |
 |--------|------|------|
@@ -572,9 +607,11 @@ session.query(Post).filter(Post.id > last_seen_id).order_by(Post.id).limit(20)  
 
 ---
 
-### 八、ORM vs Raw SQL 的选型
+<a id="s09"></a>
 
-#### 1. 各自优势
+## 09 · ORM vs Raw SQL 的选型
+
+### 各自优势
 
 | ORM 优势 | Raw SQL 优势 |
 |----------|-------------|
@@ -583,7 +620,7 @@ session.query(Post).filter(Post.id > last_seen_id).order_by(Post.id).limit(20)  
 | 防 SQL 注入（参数化） | DB 特有功能（JSONB、tsvector） |
 | 迁移管理（Alembic/Django） | 批量 COPY / LOAD DATA，快 10x+ |
 
-#### 2. 混合使用（工程最优解）
+### 混合使用（工程最优解）
 
 ```python
 # 80% CRUD → ORM
@@ -604,7 +641,9 @@ result = session.execute(text("""
 
 ---
 
-### 十一、知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 ```
 ORM 与数据库交互
@@ -621,7 +660,7 @@ ORM 与数据库交互
 │   ├── QuerySet 惰性求值                   → 链式不触发，迭代才执行
 │   ├── 缓存机制                            → 首次求值后缓存
 │   ├── 聚合与注解                          → aggregate / annotate / F / Q
-│   ├── 事务管理                            → [[Day05-Web框架深度]]
+│   ├── 事务管理                            → Web框架深度
 │   └── Raw SQL                             → Manager.raw() / connection.cursor()
 ├── 连接池
 │   ├── SQLAlchemy                          → QueuePool / pool_size / pool_recycle
@@ -638,7 +677,7 @@ ORM 与数据库交互
 │   ├── Tortoise ORM                        → 异步原生 ORM
 │   └── FastAPI 集成                        → Depends(get_session) 依赖注入
 ├── 性能优化
-│   ├── 避免 N+1                            → [[N+1 查询]]
+│   ├── 避免 N+1                            → N+1 查询
 │   ├── 批量操作                            → bulk_create / executemany
 │   ├── Keyset 分页                         → WHERE id > last_id
 │   └── 读写分离                            → DATABASE_ROUTERS
@@ -647,8 +686,12 @@ ORM 与数据库交互
 │   ├── Raw SQL 优势                        → 性能、灵活、DB 特性
 │   └── 混合使用                            → 80% ORM + 20% Raw SQL
 └── 关联
-    ├── [[Day04-并发编程]]                   → asyncio / 异步数据库驱动
-    ├── [[Day05-Web框架深度]]                → WSGI/ASGI 中的 DB 交互
-    ├── [[数据库原理]]                       → 索引 / 事务隔离 / MVCC
-    └── [[SQL优化]]                          → 执行计划 / 索引设计
+    ├── 并发编程                   → asyncio / 异步数据库驱动
+    ├── Web框架深度                → WSGI/ASGI 中的 DB 交互
+    ├── 数据库原理                       → 索引 / 事务隔离 / MVCC
+    └── SQL优化                          → 执行计划 / 索引设计
 ```
+
+---
+
+[← 上一篇 · FastAPI、Django 与 Flask](Day05-Web框架深度.md) · [本单元目录](../../CATALOG.md#unit-19) · [下一篇 · REST API、认证与授权 →](Day07-API设计与认证鉴权.md)

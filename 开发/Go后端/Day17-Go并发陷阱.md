@@ -1,15 +1,35 @@
-## Go 并发陷阱
+# Go 并发故障与泄漏排查
 
->
-> **关联主题**：死锁的四个必要条件回顾 [[锁]]。goroutine 泄漏的本质是调度器无法回收——涉及 [[Day18-GMP调度深度]]。data race 检测依赖编译器插桩和 runtime 支持。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 03 课
+
+> **学习目标**　如何判断死锁、数据竞争和 goroutine 泄漏？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · Goroutine 泄漏：最隐蔽的生产事故](#s01)
+- [02 · Data Race：并发读写同一变量](#s02)
+- [03 · 死锁：channel + mutex 的致命组合](#s03)
+- [04 · `sync.WaitGroup` 计数器错误](#s04)
+- [05 · 循环变量捕获陷阱](#s05)
+- [06 · Channel 操作的致命错误](#s06)
+- [07 · `select` 无 `default` 的隐患](#s07)
+- [08 · `sync.Mutex` 拷贝陷阱](#s08)
+- [09 · 陷阱速查表](#s09)
+
+</details>
+
+> **延伸阅读**　死锁的四个必要条件回顾 [锁](../../基础概念/锁.md)。goroutine 泄漏的本质是调度器无法回收——涉及 [GMP 调度器、Netpoll 与系统监控线程](Day18-GMP调度深度.md)。data race 检测依赖编译器插桩和 runtime 支持。
 
 ---
 
-### 一、Goroutine 泄漏：最隐蔽的生产事故
+<a id="s01"></a>
+
+## 01 · Goroutine 泄漏：最隐蔽的生产事故
 
 Goroutine 泄漏 = **启动了 goroutine 却永远不会退出**，持续占用内存和调度资源，最终 OOM。
 
-#### 三大泄漏根因
+### 三大泄漏根因
 
 ```go
 // 根因 1：忘记关闭 channel —— 接收方永远阻塞
@@ -41,7 +61,7 @@ func leak3() {
 }
 ```
 
-#### 检测手段
+### 检测手段
 
 | 手段 | 用途 | 示例 |
 |------|------|------|
@@ -62,7 +82,9 @@ func TestNoLeak(t *testing.T) {
 
 ---
 
-### 二、Data Race：并发读写同一变量
+<a id="s02"></a>
+
+## 02 · Data Race：并发读写同一变量
 
 ```go
 // 经典 data race：两个 goroutine 同时读写 counter
@@ -91,10 +113,11 @@ func raceExample() {
 | `sync/atomic` | `atomic.AddInt64(&counter, 1)` | 简单计数器（无锁，性能最好） |
 | Channel | 通过 channel 串行化操作 | 复杂逻辑需要顺序保证 |
 
-
 ---
 
-### 三、死锁：channel + mutex 的致命组合
+<a id="s03"></a>
+
+## 03 · 死锁：channel + mutex 的致命组合
 
 ```go
 // 经典死锁：两个 goroutine 互等对方的 channel
@@ -119,7 +142,9 @@ func deadlockExample() {
 
 ---
 
-### 四、`sync.WaitGroup` 计数器错误
+<a id="s04"></a>
+
+## 04 · `sync.WaitGroup` 计数器错误
 
 ```go
 // 错误 1：Add 放在 goroutine 内部（可能 Wait 先于 Add 执行）
@@ -157,7 +182,9 @@ func correctWG() {
 
 ---
 
-### 五、循环变量捕获陷阱
+<a id="s05"></a>
+
+## 05 · 循环变量捕获陷阱
 
 ```go
 // 经典 bug：所有 goroutine 打印同一个值
@@ -200,7 +227,9 @@ for _, v := range items {
 
 ---
 
-### 六、Channel 操作的致命错误
+<a id="s06"></a>
+
+## 06 · Channel 操作的致命错误
 
 | 操作 | 结果 | 场景 |
 |------|------|------|
@@ -220,7 +249,9 @@ closeCh := func() { once.Do(func() { close(ch) }) }
 
 ---
 
-### 七、`select` 无 `default` 的隐患
+<a id="s07"></a>
+
+## 07 · `select` 无 `default` 的隐患
 
 ```go
 // 没有 default：阻塞直到某个 case 就绪
@@ -241,10 +272,11 @@ default:
 }
 ```
 
-
 ---
 
-### 八、`sync.Mutex` 拷贝陷阱
+<a id="s08"></a>
+
+## 08 · `sync.Mutex` 拷贝陷阱
 
 ```go
 type SafeCounter struct {
@@ -271,7 +303,9 @@ func rightPass(c *SafeCounter) {
 
 ---
 
-### 九、陷阱速查表
+<a id="s09"></a>
+
+## 09 · 陷阱速查表
 
 | 陷阱 | 检测方式 | 修复方案 |
 |------|---------|---------|
@@ -283,3 +317,7 @@ func rightPass(c *SafeCounter) {
 | 写关闭 channel | runtime panic | 只由发送方关闭，`sync.Once` |
 | 读 nil channel | 永远阻塞 | 初始化检查 |
 | Mutex 拷贝 | `go vet` | 传指针 |
+
+---
+
+[← 上一篇 · Fan-in、Fan-out 与并发流水线](Day16-Fan-in%20Fan-out%20Pipeline.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · GMP 调度器、Netpoll 与系统监控线程 →](Day18-GMP调度深度.md)

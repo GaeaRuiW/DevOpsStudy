@@ -1,11 +1,32 @@
-## Kafka 架构与核心机制
+# Kafka 分区、副本与消费组
 
->
-> **关联主题**：Kafka 是后端系统的消息中枢。副本机制与 [[CAP与BASE]] 的 AP/CP 取舍相关。消费幂等依赖 [[幂等性]] 设计。零拷贝关联 [[内存管理]] 的 Page Cache 与 DMA。日志管道是 [[分布式追踪与日志架构]] 的核心。限流与背压关联 [[限流算法]] 和 [[熔断与降级]]。选举机制可对比 [[Raft]] 共识算法。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 09 课
+
+> **学习目标**　消息顺序和消费并行度如何受分区数量影响？
+
+<details>
+<summary>本篇目录 · 10 节</summary>
+
+- [01 · 全景：Kafka 生态知识地图](#s01)
+- [02 · 整体架构](#s02)
+- [03 · 分区（Partition）](#s03)
+- [04 · 副本与 ISR](#s04)
+- [05 · 消费者组（Consumer Group）](#s05)
+- [06 · Rebalance（重平衡）](#s06)
+- [07 · Offset 管理](#s07)
+- [08 · Kafka 高性能秘密](#s08)
+- [09 · Controller 与选举](#s09)
+- [10 · 知识地图](#s10)
+
+</details>
+
+> **延伸阅读**　Kafka 是后端系统的消息中枢。副本机制与 [CAP与BASE](../分布式系统/CAP与BASE.md) 的 AP/CP 取舍相关。消费幂等依赖 [幂等性](../分布式系统/幂等性.md) 设计。零拷贝关联 [内存管理](../../DevOps/操作系统/内存管理.md) 的 Page Cache 与 DMA。日志管道是 [分布式追踪与日志架构](../分布式系统/分布式追踪与日志架构.md) 的核心。限流与背压关联 [限流算法](../分布式系统/限流算法.md) 和 [熔断与降级](../分布式系统/熔断与降级.md)。选举机制可对比 [Raft](../分布式系统/Raft.md) 共识算法。
 
 ---
 
-### 零、全景：Kafka 生态知识地图
+<a id="s01"></a>
+
+## 01 · 全景：Kafka 生态知识地图
 
 ```mermaid
 graph TB
@@ -35,7 +56,7 @@ graph TB
     style COORD fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 核心概念速查表
+### 核心概念速查表
 
 | 概念 | 说明 | 类比 |
 |------|------|------|
@@ -49,9 +70,11 @@ graph TB
 
 ---
 
-### 一、整体架构
+<a id="s02"></a>
 
-#### 1. 分布式提交日志（Distributed Commit Log）
+## 02 · 整体架构
+
+### 分布式提交日志（Distributed Commit Log）
 
 Kafka 本质是**分布式、持久化、有序的提交日志系统**。每个 Partition 是 append-only 日志文件，消息写入后不可修改。
 
@@ -68,7 +91,7 @@ Partition 0:  [msg0][msg1][msg2][msg3][msg4][msg5]...
 | **副本容灾** | Leader 挂了 Follower 顶上 |
 | **拉模型** | Consumer 主动 pull，自控消费速度 |
 
-#### 2. Broker / Topic / Partition / Replica 关系
+### Broker / Topic / Partition / Replica 关系
 
 ```mermaid
 graph TB
@@ -89,7 +112,7 @@ graph TB
     style B2 fill:#fdebd0,stroke:#e67e22
 ```
 
-#### 3. ZooKeeper 角色与 KRaft 替代趋势
+### ZooKeeper 角色与 KRaft 替代趋势
 
 | 功能 | ZooKeeper 模式 | KRaft 模式（3.x+） |
 |------|---------------|-------------------|
@@ -110,9 +133,11 @@ listeners=PLAINTEXT://:9092,CONTROLLER://:9093
 
 ---
 
-### 二、分区（Partition）
+<a id="s03"></a>
 
-#### 1. 为什么需要分区 & 有序性
+## 03 · 分区（Partition）
+
+### 为什么需要分区 & 有序性
 
 | 价值 | 说明 |
 |------|------|
@@ -120,7 +145,7 @@ listeners=PLAINTEXT://:9092,CONTROLLER://:9093
 | **水平扩展** | 增加 Partition = 增加吞吐 |
 | **有序保证** | **分区内有序，跨分区无序**（同 key 到同一分区保证顺序） |
 
-#### 2. 分区策略
+### 分区策略
 
 | 策略 | 触发条件 | 行为 | 适用场景 |
 |------|---------|------|---------|
@@ -142,7 +167,7 @@ public class UserPartitioner implements Partitioner {
 }
 ```
 
-#### 3. 分区数量选择
+### 分区数量选择
 
 | 考量因素 | 建议 |
 |---------|------|
@@ -159,9 +184,11 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
 
 ---
 
-### 三、副本与 ISR
+<a id="s04"></a>
 
-#### 1. Leader / Follower 模型
+## 04 · 副本与 ISR
+
+### Leader / Follower 模型
 
 ```mermaid
 graph LR
@@ -175,7 +202,7 @@ graph LR
 
 **核心规则**：所有读写请求只发给 Leader（与 MySQL 不同，Follower 不接受读）。Follower 主动 fetch 同步。
 
-#### 2. ISR / OSR / AR
+### ISR / OSR / AR
 
 | 概念 | 说明 |
 |------|------|
@@ -185,7 +212,7 @@ graph LR
 
 > **ISR vs 多数派**：Kafka 不用 Majority。5 副本时多数派需 3 确认（容忍 2 故障），ISR 设 `min.insync.replicas=2` 只需 2 确认（容忍 3 故障）——**同样副本数容忍更多故障**。
 
-#### 3. LEO 与 HW（高水位线）
+### LEO 与 HW（高水位线）
 
 ```mermaid
 graph LR
@@ -208,7 +235,7 @@ graph LR
 | **LEO** | Log End Offset，日志末尾偏移量 |
 | **HW** | High Watermark = min(所有 ISR 的 LEO)，**消费者只能读到 HW 之前** |
 
-#### 4. Leader Epoch（解决 HW 截断丢数据）
+### Leader Epoch（解决 HW 截断丢数据）
 
 ```
 旧版问题：Leader A 有 [m0~m3]，HW=2。A 宕机 → Follower B 成为新 Leader。
@@ -216,7 +243,7 @@ A 恢复后按 HW=2 截断 → m2、m3 永久丢失！
 Leader Epoch（0.11+）：Follower 重启不按 HW 截断，而是向新 Leader 请求 Epoch 对应的 LEO 再截断。
 ```
 
-#### 5. acks + min.insync.replicas
+### acks + min.insync.replicas
 
 | 配置组合 | 数据安全 | 性能 |
 |---------|---------|------|
@@ -233,7 +260,9 @@ unclean.leader.election.enable=false  # 禁止 OSR 当 Leader
 
 ---
 
-### 四、消费者组（Consumer Group）
+<a id="s05"></a>
+
+## 05 · 消费者组（Consumer Group）
 
 ```mermaid
 graph TB
@@ -262,9 +291,11 @@ graph TB
 
 ---
 
-### 五、Rebalance（重平衡）
+<a id="s06"></a>
 
-#### 1. 触发条件与分配策略
+## 06 · Rebalance（重平衡）
+
+### 触发条件与分配策略
 
 触发：消费者加入/离开组、Topic 分区数变化、订阅 Topic 变化。
 
@@ -274,7 +305,7 @@ graph TB
 | **RoundRobin** | 所有分区轮询分配 | 均匀，Rebalance 全量重分配 ❌ |
 | **Sticky** | 保持原有分配 | ✅ **最小化迁移**（推荐） |
 
-#### 2. STW 问题与 Cooperative Rebalance
+### STW 问题与 Cooperative Rebalance
 
 ```mermaid
 graph LR
@@ -288,7 +319,7 @@ graph LR
     style COOP fill:#d5f5e3,stroke:#27ae60
 ```
 
-#### 3. 避免不必要 Rebalance
+### 避免不必要 Rebalance
 
 | 参数 | 建议值 | 说明 |
 |------|--------|------|
@@ -301,13 +332,15 @@ graph LR
 
 ---
 
-### 六、Offset 管理
+<a id="s07"></a>
 
-#### 1. 存储演进
+## 07 · Offset 管理
+
+### 存储演进
 
 Kafka 0.8 存 ZK（性能瓶颈）→ 0.9+ 存 **`__consumer_offsets`** 内部 Topic（50 分区，高性能）。
 
-#### 2. 自动提交 vs 手动提交
+### 自动提交 vs 手动提交
 
 | 方式 | 优点 | 缺点 |
 |------|------|------|
@@ -330,7 +363,7 @@ try {
 }
 ```
 
-#### 3. Offset 重置策略
+### Offset 重置策略
 
 | `auto.offset.reset` | 行为 |
 |---------------------|------|
@@ -345,19 +378,21 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --execute
 ```
 
-#### 4. 重复消费问题
+### 重复消费问题
 
-消费到一半崩溃 → Offset 未提交 → Rebalance 后从旧 Offset 重新消费。**解决**：消费者实现 [[幂等性]]。Kafka 保证 At-Least-Once，Exactly-Once 需消费者自己保证。
+消费到一半崩溃 → Offset 未提交 → Rebalance 后从旧 Offset 重新消费。**解决**：消费者实现 [幂等性](../分布式系统/幂等性.md)。Kafka 保证 At-Least-Once，Exactly-Once 需消费者自己保证。
 
 ---
 
-### 七、Kafka 高性能秘密
+<a id="s08"></a>
 
-#### 1. 顺序写磁盘
+## 08 · Kafka 高性能秘密
+
+### 顺序写磁盘
 
 随机写 ≈ 100 KB/s，顺序写 ≈ 600 MB/s。Kafka append-only 追加写，性能接近内存。
 
-#### 2. 零拷贝（sendfile）
+### 零拷贝（sendfile）
 
 ```mermaid
 graph TB
@@ -371,13 +406,13 @@ graph TB
     style ZERO fill:#d5f5e3,stroke:#27ae60
 ```
 
-Kafka 调用 `FileChannel.transferTo()` → Linux `sendfile()` → 数据不经用户态直达网卡 → 链接 [[内存管理]]。
+Kafka 调用 `FileChannel.transferTo()` → Linux `sendfile()` → 数据不经用户态直达网卡 → 链接 [内存管理](../../DevOps/操作系统/内存管理.md)。
 
-#### 3. Page Cache
+### Page Cache
 
 Kafka 不自己管缓存，依赖 OS Page Cache。Producer 写入先进 Page Cache，Consumer 热数据直接从内存读——**不要给 Broker 太大 JVM 堆，把内存留给 Page Cache**。
 
-#### 4. 批量 + 压缩
+### 批量 + 压缩
 
 ```properties
 # Producer 批量与压缩
@@ -392,7 +427,7 @@ compression.type=lz4    # LZ4 压缩（最快）
 | **Broker** | 批量顺序写盘 | 减少磁盘 IO |
 | **Consumer** | `fetch.min.bytes` 批量拉取 | 减少网络往返 |
 
-#### 5. 高性能总结
+### 高性能总结
 
 ```mermaid
 graph LR
@@ -410,13 +445,15 @@ graph LR
 
 ---
 
-### 八、Controller 与选举
+<a id="s09"></a>
 
-#### 1. Controller 职责
+## 09 · Controller 与选举
+
+### Controller 职责
 
 分区 Leader 选举、ISR 变更管理、Topic 创建删除、元数据广播、Broker 上下线感知。
 
-#### 2. Controller 选举
+### Controller 选举
 
 | 维度 | ZooKeeper 模式 | KRaft 模式 |
 |------|---------------|-----------|
@@ -424,7 +461,7 @@ graph LR
 | **脑裂风险** | ⚠️ Session 过期短暂脑裂 | ✅ Raft 保证 |
 | **切换速度** | 秒级 | 毫秒级 |
 
-#### 3. 分区 Leader 选举流程
+### 分区 Leader 选举流程
 
 ```
 1. Controller 检测到 Broker 宕机
@@ -442,22 +479,24 @@ kafka-leader-election.sh --bootstrap-server localhost:9092 \
 
 ---
 
-### 知识地图
+<a id="s10"></a>
+
+## 10 · 知识地图
 
 | 本文主题 | 关联知识点 | 关联笔记 | 关系说明 |
 |---------|----------|---------|---------|
-| 副本与 ISR | AP/CP 权衡 | [[CAP与BASE]] | acks=all 偏 CP，acks=1 偏 AP |
-| Offset 管理 | 消费幂等 | [[幂等性]] | 重复消费需消费者实现幂等 |
-| 零拷贝 | sendfile/DMA/Page Cache | [[内存管理]] | 依赖 OS 内存管理 |
-| 日志管道 | ELK/EFK 日志链路 | [[分布式追踪与日志架构]] | Kafka 作为日志缓冲层 |
-| Controller 选举 | Raft 共识 | [[Raft]] | KRaft 基于 Raft 协议 |
-| 消息可靠性 | 熔断降级 | [[熔断与降级]] | Producer 重试 + 死信队列 |
-| 生产部署 | 集群调优监控 | [[Day10-生产实战]] | JMX 指标、磁盘容量规划 |
-| 秒杀场景 | 削峰填谷 | [[百万并发秒杀系统]] | Kafka 异步削峰 |
+| 副本与 ISR | AP/CP 权衡 | [CAP与BASE](../分布式系统/CAP与BASE.md) | acks=all 偏 CP，acks=1 偏 AP |
+| Offset 管理 | 消费幂等 | [幂等性](../分布式系统/幂等性.md) | 重复消费需消费者实现幂等 |
+| 零拷贝 | sendfile/DMA/Page Cache | [内存管理](../../DevOps/操作系统/内存管理.md) | 依赖 OS 内存管理 |
+| 日志管道 | ELK/EFK 日志链路 | [分布式追踪与日志架构](../分布式系统/分布式追踪与日志架构.md) | Kafka 作为日志缓冲层 |
+| Controller 选举 | Raft 共识 | [Raft](../分布式系统/Raft.md) | KRaft 基于 Raft 协议 |
+| 消息可靠性 | 熔断降级 | [熔断与降级](../分布式系统/熔断与降级.md) | Producer 重试 + 死信队列 |
+| 生产部署 | 集群调优监控 | [Kafka 可靠投递与积压处理](Day10-生产实战.md) | JMX 指标、磁盘容量规划 |
+| 秒杀场景 | 削峰填谷 | [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) | Kafka 异步削峰 |
 
 ---
 
-> **Day 9 学习检查清单**：
+> **13.09 学习检查清单**：
 > - [ ] 能画出 Kafka 架构图（Producer → Broker → Consumer Group）
 > - [ ] 能解释分布式提交日志的设计哲学
 > - [ ] 能说出分区策略（Key Hash / Round-Robin / Sticky）及适用场景
@@ -468,3 +507,7 @@ kafka-leader-election.sh --bootstrap-server localhost:9092 \
 > - [ ] 能结构化回答"Kafka 为什么这么快"（五大秘密）
 > - [ ] 能解释零拷贝 sendfile 的数据流和优势
 > - [ ] 能描述 Controller 和分区 Leader 选举流程
+
+---
+
+[← 上一篇 · Redis 性能调优与故障排查](Day08-实战与性能优化.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · Kafka 可靠投递与积压处理 →](Day10-生产实战.md)

@@ -1,10 +1,31 @@
-## gRPC 与 Protobuf 深度指南
+# gRPC 与 Protobuf 接口设计
 
-> gRPC 是 Google 开源的高性能 RPC 框架，基于 HTTP/2 传输和 Protocol Buffers 序列化。它是 [[Day22-微服务通信与服务发现]] 的核心方案之一，底层传输机制与 [[Day08-net-http标准库]] 的 HTTP/2 支持紧密相关。在实际项目中常配合 [[Day12-Go中间件集成]]（拦截器链）实现日志、认证、链路追踪等横切关注点。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [17 Go 服务开发与部署](../../CATALOG.md#unit-17) · 第 03 课
+
+> **学习目标**　服务升级时，如何修改消息结构并保持兼容？
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · gRPC 核心优势](#s01)
+- [02 · gRPC vs REST 对比](#s02)
+- [03 · Protobuf IDL 定义](#s03)
+- [04 · 代码生成工作流](#s04)
+- [05 · 四种通信模式](#s05)
+- [06 · 拦截器（Interceptor）](#s06)
+- [07 · gRPC 错误处理](#s07)
+- [08 · 客户端配置与连接管理](#s08)
+- [09 · 健康检查与反射](#s09)
+
+</details>
+
+> gRPC 是 Google 开源的高性能 RPC 框架，基于 HTTP/2 传输和 Protocol Buffers 序列化。它是 [Go 微服务通信与服务发现](Day22-微服务通信与服务发现.md) 的核心方案之一，底层传输机制与 [net/http 请求处理与连接复用](Day08-net-http标准库.md) 的 HTTP/2 支持紧密相关。在实际项目中常配合 [Go 与消息队列、缓存集成](Day12-Go中间件集成.md)（拦截器链）实现日志、认证、链路追踪等横切关注点。
 
 ---
 
-### 一、gRPC 核心优势
+<a id="s01"></a>
+
+## 01 · gRPC 核心优势
 
 ```mermaid
 graph TB
@@ -16,7 +37,9 @@ graph TB
     A --> G[双向流式传输<br/>实时通信]
 ```
 
-### 二、gRPC vs REST 对比
+<a id="s02"></a>
+
+## 02 · gRPC vs REST 对比
 
 | 维度 | REST (JSON/HTTP) | gRPC (Protobuf/HTTP2) |
 |------|-------------------|----------------------|
@@ -31,7 +54,9 @@ graph TB
 | 可读性 | JSON 可直接阅读 | 二进制不可读，需工具 |
 | 适用场景 | 对外 API / 前端交互 | 内部微服务通信 |
 
-### 三、Protobuf IDL 定义
+<a id="s03"></a>
+
+## 03 · Protobuf IDL 定义
 
 ```protobuf
 // user.proto - 用户服务接口定义
@@ -101,7 +126,9 @@ message ChatMessage {
 }
 ```
 
-### 四、代码生成工作流
+<a id="s04"></a>
+
+## 04 · 代码生成工作流
 
 ```mermaid
 graph LR
@@ -125,7 +152,9 @@ protoc --go_out=. --go_opt=paths=source_relative \
        api/user/v1/user.proto
 ```
 
-### 五、四种通信模式
+<a id="s05"></a>
+
+## 05 · 四种通信模式
 
 ```mermaid
 graph TB
@@ -207,7 +236,9 @@ func (s *userServer) BatchCreateUsers(stream pb.UserService_BatchCreateUsersServ
 }
 ```
 
-### 六、拦截器（Interceptor）
+<a id="s06"></a>
+
+## 06 · 拦截器（Interceptor）
 
 ```go
 // ========== 一元 RPC 拦截器 ==========
@@ -276,7 +307,9 @@ func main() {
 }
 ```
 
-### 七、gRPC 错误处理
+<a id="s07"></a>
+
+## 07 · gRPC 错误处理
 
 ```go
 // gRPC 使用 status 包返回结构化错误
@@ -330,7 +363,9 @@ func getUser(client pb.UserServiceClient, id uint64) {
 }
 ```
 
-### 八、客户端配置与连接管理
+<a id="s08"></a>
+
+## 08 · 客户端配置与连接管理
 
 ```go
 func NewUserClient() (pb.UserServiceClient, func(), error) {
@@ -368,7 +403,9 @@ func NewUserClient() (pb.UserServiceClient, func(), error) {
 }
 ```
 
-### 九、健康检查与反射
+<a id="s09"></a>
+
+## 09 · 健康检查与反射
 
 ```go
 import (
@@ -399,3 +436,7 @@ func main() {
 // grpcurl -plaintext localhost:50051 list
 // grpcurl -plaintext -d '{"id": 1}' localhost:50051 user.v1.UserService/GetUser
 ```
+
+---
+
+[← 上一篇 · Gin 路由与中间件](Day09-Gin框架实战.md) · [本单元目录](../../CATALOG.md#unit-17) · [下一篇 · Go 数据库连接池与事务 →](Day11-Go数据库操作.md)

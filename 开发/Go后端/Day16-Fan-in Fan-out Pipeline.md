@@ -1,11 +1,30 @@
-## Fan-in Fan-out Pipeline —— Go 并发管道模式
+# Fan-in、Fan-out 与并发流水线
 
->
-> **关联主题**：Pipeline 模式的每个 stage 就是一个 goroutine + channel，组合起来就是数据流水线。CI/CD 的 DAG 流水线在概念上完全一致——详见 [[DAG流水线与质量门禁]]。超时控制依赖 context 机制，并发消费涉及 [[Day15-Worker Pool模式]]。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 02 课
+
+> **学习目标**　如何并行处理任务并安全地关闭结果通道？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 三种模式的定义](#s01)
+- [02 · Pipeline 模式：stage 就是函数](#s02)
+- [03 · Fan-out：并行加速 CPU 密集型 stage](#s03)
+- [04 · Fan-in：合并多个 channel](#s04)
+- [05 · 完整实战：日志处理 Pipeline](#s05)
+- [06 · 超时控制：`select` + `context.WithTimeout`](#s06)
+- [07 · 错误传播](#s07)
+- [08 · Pipeline 与 CI/CD DAG 的对应关系](#s08)
+
+</details>
+
+> **延伸阅读**　Pipeline 模式的每个 stage 就是一个 goroutine + channel，组合起来就是数据流水线。CI/CD 的 DAG 流水线在概念上完全一致——详见 [DAG流水线与质量门禁](../../DevOps/CICD/DAG流水线与质量门禁.md)。超时控制依赖 context 机制，并发消费涉及 [Worker Pool 与并发上限](Day15-Worker%20Pool模式.md)。
 
 ---
 
-### 一、三种模式的定义
+<a id="s01"></a>
+
+## 01 · 三种模式的定义
 
 ```mermaid
 graph TB
@@ -41,7 +60,9 @@ graph TB
 
 ---
 
-### 二、Pipeline 模式：stage 就是函数
+<a id="s02"></a>
+
+## 02 · Pipeline 模式：stage 就是函数
 
 Pipeline 的核心设计：**每个 stage 是一个函数，接收输入 channel，返回输出 channel**。
 
@@ -99,7 +120,9 @@ func main() {
 
 ---
 
-### 三、Fan-out：并行加速 CPU 密集型 stage
+<a id="s03"></a>
+
+## 03 · Fan-out：并行加速 CPU 密集型 stage
 
 当某个 stage 是性能瓶颈时，启动多个 goroutine 同时从同一个输入 channel 消费：
 
@@ -131,7 +154,9 @@ func parseWorker(in <-chan LogEntry) <-chan ParsedLog {
 
 ---
 
-### 四、Fan-in：合并多个 channel
+<a id="s04"></a>
+
+## 04 · Fan-in：合并多个 channel
 
 ```go
 // Fan-in：将多个 channel 合并成一个
@@ -162,7 +187,9 @@ func fanIn(channels ...<-chan ParsedLog) <-chan ParsedLog {
 
 ---
 
-### 五、完整实战：日志处理 Pipeline
+<a id="s05"></a>
+
+## 05 · 完整实战：日志处理 Pipeline
 
 ```mermaid
 graph LR
@@ -217,7 +244,9 @@ func logPipeline(ctx context.Context, filePath string) (map[string]int, error) {
 
 ---
 
-### 六、超时控制：`select` + `context.WithTimeout`
+<a id="s06"></a>
+
+## 06 · 超时控制：`select` + `context.WithTimeout`
 
 Pipeline 中每个 stage 都必须支持超时和取消，否则一个慢 stage 会阻塞整个管道：
 
@@ -272,7 +301,9 @@ func main() {
 
 ---
 
-### 七、错误传播
+<a id="s07"></a>
+
+## 07 · 错误传播
 
 Pipeline 中的错误需要沿管道向下游传播。两种策略：
 
@@ -335,7 +366,9 @@ func pipeline(ctx context.Context) error {
 
 ---
 
-### 八、Pipeline 与 CI/CD DAG 的对应关系
+<a id="s08"></a>
+
+## 08 · Pipeline 与 CI/CD DAG 的对应关系
 
 | Go Pipeline 概念 | CI/CD DAG 对应 | 说明 |
 |-----------------|---------------|------|
@@ -346,4 +379,8 @@ func pipeline(ctx context.Context) error {
 | `ctx.Done()` | 超时 / 手动取消 Pipeline | 全链路取消机制 |
 | `close(ch)` | Task 完成 → 触发下游 | 级联触发 |
 
-> **[[DAG流水线与质量门禁]]** 中 Tekton 的 `runAfter` 和 Argo 的 `dependencies` 字段，本质上就是 Go Pipeline 中 channel 依赖关系的声明式表达。
+> **[DAG流水线与质量门禁](../../DevOps/CICD/DAG流水线与质量门禁.md)** 中 Tekton 的 `runAfter` 和 Argo 的 `dependencies` 字段，本质上就是 Go Pipeline 中 channel 依赖关系的声明式表达。
+
+---
+
+[← 上一篇 · Worker Pool 与并发上限](Day15-Worker%20Pool模式.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go 并发故障与泄漏排查 →](Day17-Go并发陷阱.md)

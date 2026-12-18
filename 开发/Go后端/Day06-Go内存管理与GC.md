@@ -1,10 +1,33 @@
-## Go 内存管理与 GC 深度解析
+# Go 内存分配与垃圾回收
 
-> 关联知识：[[Day05-interface与error]]（interface 导致逃逸）、[[内存管理]]（OS 层面虚拟内存/Page Cache）、[[Cgroup]]（容器内存限制）
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [16 Go 并发与语言基础](../../CATALOG.md#unit-16) · 第 06 课
+
+> **学习目标**　变量何时逃逸到堆上，频繁分配怎样影响 GC？
+
+<details>
+<summary>本篇目录 · 11 节</summary>
+
+- [01 · 栈 vs 堆：Go 的内存分配基础](#s01)
+- [02 · 常见的逃逸场景](#s02)
+- [03 · Go 内存分配器：tcmalloc 启发的多级缓存](#s03)
+- [04 · GC 演进：从全量 STW 到并发三色标记](#s04)
+- [05 · 三色标记算法详解](#s05)
+- [06 · 写屏障：为什么需要，怎么工作](#s06)
+- [07 · GC 触发条件与 GOGC 调优](#s07)
+- [08 · sync.Pool 与 GC](#s08)
+- [09 · 容器中的 Go 内存行为与 OOM 排查](#s09)
+- [10 · runtime.MemStats 关键字段速查](#s10)
+- [11 · 减少 GC 压力的实战策略](#s11)
+
+</details>
+
+> 关联知识：[Go 接口与错误处理](Day05-interface与error.md)（interface 导致逃逸）、[内存管理](../../DevOps/操作系统/内存管理.md)（OS 层面虚拟内存/Page Cache）、[Cgroup](../../DevOps/操作系统/Cgroup.md)（容器内存限制）
 
 ---
 
-### 一、栈 vs 堆：Go 的内存分配基础
+<a id="s01"></a>
+
+## 01 · 栈 vs 堆：Go 的内存分配基础
 
 Go 编译器在编译期通过**逃逸分析（Escape Analysis）**决定变量分配在栈还是堆：
 
@@ -44,7 +67,9 @@ $ go build -gcflags="-m" escape_demo.go
 # ./escape_demo.go:13:13: x escapes to heap   (interface{} 转换导致逃逸)
 ```
 
-### 二、常见的逃逸场景
+<a id="s02"></a>
+
+## 02 · 常见的逃逸场景
 
 | 场景 | 示例 | 原因 |
 |------|------|------|
@@ -57,7 +82,9 @@ $ go build -gcflags="-m" escape_demo.go
 
 ---
 
-### 三、Go 内存分配器：tcmalloc 启发的多级缓存
+<a id="s03"></a>
+
+## 03 · Go 内存分配器：tcmalloc 启发的多级缓存
 
 Go 的内存分配器受 Google tcmalloc 启发，采用**多级缓存**架构来减少锁竞争：
 
@@ -89,7 +116,9 @@ graph TB
 
 ---
 
-### 四、GC 演进：从全量 STW 到并发三色标记
+<a id="s04"></a>
+
+## 04 · GC 演进：从全量 STW 到并发三色标记
 
 ```mermaid
 timeline
@@ -105,7 +134,9 @@ timeline
 
 ---
 
-### 五、三色标记算法详解
+<a id="s05"></a>
+
+## 05 · 三色标记算法详解
 
 GC 将堆上的对象标记为三种颜色：
 
@@ -132,7 +163,9 @@ graph TD
 
 ---
 
-### 六、写屏障：为什么需要，怎么工作
+<a id="s06"></a>
+
+## 06 · 写屏障：为什么需要，怎么工作
 
 GC 和应用程序（mutator）并发运行时，mutator 可能修改引用关系，破坏三色不变量：
 
@@ -156,7 +189,9 @@ Go 1.8 引入混合写屏障后，**栈上的指针操作不需要写屏障**（
 
 ---
 
-### 七、GC 触发条件与 GOGC 调优
+<a id="s07"></a>
+
+## 07 · GC 触发条件与 GOGC 调优
 
 | 触发方式 | 说明 |
 |----------|------|
@@ -183,11 +218,13 @@ GOMEMLIMIT=450MiB  # 留出余量给非堆内存（栈、内核缓存等）
 GOGC=100            # 保持默认或适当调高
 ```
 
-这对运行在 K8s 中的 Go 服务特别重要——直接关联 [[Cgroup]] 的 memory.limit。
+这对运行在 K8s 中的 Go 服务特别重要——直接关联 [Cgroup](../../DevOps/操作系统/Cgroup.md) 的 memory.limit。
 
 ---
 
-### 八、sync.Pool 与 GC
+<a id="s08"></a>
+
+## 08 · sync.Pool 与 GC
 
 `sync.Pool` 是对象复用池，**每次 GC 后 Pool 中的对象会被全部清除**：
 
@@ -217,9 +254,11 @@ func processRequest(data []byte) {
 
 ---
 
-### 九、容器中的 Go 内存行为与 OOM 排查
+<a id="s09"></a>
 
-这是 DevOps 背景的你最需要掌握的部分，关联 [[内存管理]]、[[Cgroup]]：
+## 09 · 容器中的 Go 内存行为与 OOM 排查
+
+这是 DevOps 背景的你最需要掌握的部分，关联 [内存管理](../../DevOps/操作系统/内存管理.md)、[Cgroup](../../DevOps/操作系统/Cgroup.md)：
 
 **问题**：Go 服务在 K8s Pod 中被 OOMKilled，但 `HeapAlloc` 远小于容器 memory limit，为什么？
 
@@ -273,7 +312,9 @@ go tool pprof http://localhost:6060/debug/pprof/heap
 
 ---
 
-### 十、runtime.MemStats 关键字段速查
+<a id="s10"></a>
+
+## 10 · runtime.MemStats 关键字段速查
 
 ```go
 type MemStats struct {
@@ -306,7 +347,9 @@ type MemStats struct {
 
 ---
 
-### 十一、减少 GC 压力的实战策略
+<a id="s11"></a>
+
+## 11 · 减少 GC 压力的实战策略
 
 ```go
 // 1. 预分配 slice 容量
@@ -336,3 +379,7 @@ func createConfig() Config { // 返回值，分配在栈上
     return Config{Port: 8080}
 }
 ```
+
+---
+
+[← 上一篇 · Go 接口与错误处理](Day05-interface与error.md) · [本单元目录](../../CATALOG.md#unit-16) · [下一篇 · slice、map 与底层存储 →](Day07-slice与map底层.md)

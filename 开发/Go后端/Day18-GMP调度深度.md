@@ -1,11 +1,14 @@
-## GMP 调度深度
+# GMP 调度器、Netpoll 与系统监控线程
 
->
-> **关联主题**：GMP 模型本质是**用户态调度器**，理解它需要先理解内核态的进程/线程切换——详见 [[进程线程协程]]、[[上下文切换]]。Go 的网络 I/O 不会阻塞线程，因为底层走 netpoll（基于 [[IO模型]] 的 epoll）。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 04 课
+
+> **学习目标**　网络调用阻塞后，调度器如何让其他任务继续运行？
+
+> **延伸阅读**　GMP 模型本质是**用户态调度器**，理解它需要先理解内核态的进程/线程切换——详见 [进程线程协程](../../DevOps/操作系统/进程线程协程.md)、[上下文切换](../../DevOps/操作系统/上下文切换.md)。Go 的网络 I/O 不会阻塞线程，因为底层走 netpoll（基于 [IO模型](../../DevOps/操作系统/IO模型.md) 的 epoll）。
 
 ---
 
-### 一、GMP 核心模型回顾
+## 01 · GMP 核心模型回顾
 
 ```mermaid
 graph TB
@@ -40,7 +43,7 @@ graph TB
 
 ---
 
-### 三、Netpoll（网络轮询器）
+## 02 · Netpoll（网络轮询器）
 
 Go 的 net 包底层全部走 **netpoll**——基于 epoll（Linux）/ kqueue（macOS）的非阻塞 I/O。
 
@@ -64,7 +67,7 @@ sequenceDiagram
 
 ---
 
-### 四、Sysmon 线程：调度器的守护者
+## 03 · Sysmon 线程：调度器的守护者
 
 sysmon 是一个特殊的 M，**不绑定任何 P**，独立运行。它的职责：
 
@@ -75,11 +78,11 @@ sysmon 是一个特殊的 M，**不绑定任何 P**，独立运行。它的职�
 | **检查 netpoll** | 如果上次 netpoll 超过 10ms，触发一次轮询，唤醒就绪的 G |
 | **强制 GC** | 如果 2 分钟没有 GC，强制触发一次 |
 
-> **连接 [[IO模型]]**：sysmon 定期调用 `netpoll` 检查 epoll 就绪队列，将 I/O 就绪的 goroutine 注入 P 的本地队列。这是"Go 的 goroutine 做 I/O 不阻塞线程"的底层保障。
+> **连接 [IO模型](../../DevOps/操作系统/IO模型.md)**：sysmon 定期调用 `netpoll` 检查 epoll 就绪队列，将 I/O 就绪的 goroutine 注入 P 的本地队列。这是"Go 的 goroutine 做 I/O 不阻塞线程"的底层保障。
 
 ---
 
-### 五、调度流程全景
+## 04 · 调度流程全景
 
 ```mermaid
 graph TB
@@ -98,3 +101,7 @@ graph TB
 ```
 
 **调度顺序优先级**：本地队列 → 全局队列 → Work Stealing → Netpoll → 休眠
+
+---
+
+[← 上一篇 · Go 并发故障与泄漏排查](Day17-Go并发陷阱.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go GC 调优与 pprof 分析 →](Day19-GC与性能调优.md)

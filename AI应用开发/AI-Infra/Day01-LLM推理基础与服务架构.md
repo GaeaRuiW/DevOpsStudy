@@ -1,13 +1,31 @@
-# Day01 - LLM 推理基础与服务架构
+# 大模型推理服务架构
 
-> 系列: AI Infrastructure 7 日精读 | 面向后端/DevOps 工程师
-> 关键词: Inference, Prefill, Decode, KV Cache, Continuous Batching, Serving Architecture
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [22 AI 基础设施与平台设计](../../CATALOG.md#unit-22) · 第 01 课
 
----
+> **学习目标**　怎样把请求路由、推理执行和流式输出分配给不同组件？
 
-## 1. 为什么需要关注 LLM 推理
+<details>
+<summary>本篇目录 · 11 节</summary>
 
-### 1.1 LLM 推理 vs 传统模型推理
+- [01 · 为什么需要关注 LLM 推理](#s01)
+- [02 · Transformer 架构速览](#s02)
+- [03 · LLM 推理两阶段：Prefill 与 Decode](#s03)
+- [04 · 核心性能指标](#s04)
+- [05 · Continuous Batching（连续批处理）](#s05)
+- [06 · KV Cache 基础](#s06)
+- [07 · 模型并行基础 (Parallelism Primer)](#s07)
+- [08 · LLM 服务架构模式](#s08)
+- [09 · 主流推理框架速览](#s09)
+- [10 · 完整代码示例](#s10)
+- [11 · 知识图谱](#s11)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要关注 LLM 推理
+
+### LLM 推理 vs 传统模型推理
 
 传统的深度学习推理（图像分类、目标检测等）与 LLM 推理有本质不同：
 
@@ -23,7 +41,7 @@
 
 > **核心认知**: 传统推理是"一次算完"，LLM 推理是"边算边输出"。这一本质差异决定了 LLM 推理需要完全不同的系统设计。
 
-### 1.2 推理成本在 AI 应用中的占比
+### 推理成本在 AI 应用中的占比
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -44,7 +62,7 @@
 
 > **工程启示**: 推理优化每降低 10% 的成本，对于大规模服务意味着每年节省数百万美元。这就是为什么 vLLM、SGLang 等推理框架如此重要。
 
-### 1.3 自回归生成机制 (Autoregressive Generation)
+### 自回归生成机制 (Autoregressive Generation)
 
 LLM（如 GPT、Llama）基于 Transformer Decoder 架构，生成过程是严格的自回归：
 
@@ -91,11 +109,13 @@ def autoregressive_generate(model, input_tokens, max_new_tokens):
 
 ---
 
-## 1.5 Transformer 架构速览
+<a id="s02"></a>
+
+## 02 · Transformer 架构速览
 
 在深入推理优化之前，我们需要先理解 Transformer 架构的核心组件。当前主流 LLM（GPT、LLaMA、Qwen、Mistral 等）都基于 **Transformer Decoder-Only** 架构，但在具体实现上各有创新。本节系统梳理这些关键模块。
 
-### 1.5.1 Self-Attention 核心公式
+### Self-Attention 核心公式
 
 Self-Attention 是 Transformer 的灵魂。给定输入序列，模型通过三个线性投影得到 Query (Q)、Key (K)、Value (V)：
 
@@ -132,7 +152,7 @@ h = head 数量, 每个 head 维度 d_k = d_model / h
 
 多头机制让模型能同时关注不同子空间的信息（如语法关系、语义关系等）。
 
-### 1.5.2 位置编码演进
+### 位置编码演进
 
 Transformer 本身是置换不变的（permutation invariant），没有位置编码就无法区分 token 顺序。位置编码的演进直接影响模型的长序列外推能力。
 
@@ -187,7 +207,7 @@ bias[i][j] = -m · |i - j|    # m 是每个 head 的斜率, 距离越远惩罚�
 | 代表模型 | 原始 Transformer | LLaMA, Qwen, Mistral | BLOOM, MPT |
 | 当前主流度 | 已淘汰 | ★★★★★ 主流 | ★★★ 部分使用 |
 
-### 1.5.3 Normalization 技术
+### Normalization 技术
 
 归一化层对训练稳定性和推理性能至关重要。
 
@@ -221,7 +241,7 @@ Post-Norm (原始 Transformer):          Pre-Norm (LLaMA 等现代模型):
 - **Post-Norm**: 梯度流经残差连接后再归一化，深层网络训练不稳定
 - **Pre-Norm**: 先归一化再计算，梯度更稳定，允许更大学习率，已成为主流选择
 
-### 1.5.4 激活函数
+### 激活函数
 
 FFN (Feed-Forward Network) 层的激活函数也在持续演进：
 
@@ -247,7 +267,7 @@ SwiGLU FFN:   FFN(x) = (Swish(x · W_gate) ⊗ (x · W_up)) · W_down
 - **效果**: 相比 ReLU/GELU，在同等参数量下表现更好（Google PaLM 论文验证）
 - **代价**: 引入第三个权重矩阵 `W_gate`，FFN 隐层维度通常调整为 `(2/3) × 4d` 以保持总参数量不变
 
-### 1.5.5 Decoder-Only 架构
+### Decoder-Only 架构
 
 当前主流 LLM 几乎全部采用 Decoder-Only 架构（GPT、LLaMA、Qwen、Mistral 等）。
 
@@ -282,7 +302,7 @@ t4 [  1   1   1   1 ]    t4 能看到所有 token
 3. **生成效率**: 因果注意力天然适配 KV Cache，推理时已计算的 KV 可以复用
 4. **训练简单**: 每个位置都可以作为预测目标，数据利用率高
 
-### 1.5.6 Transformer Decoder Block 结构图
+### Transformer Decoder Block 结构图
 
 一个完整的 Decoder Block（以 LLaMA 架构为例）:
 
@@ -321,7 +341,7 @@ t4 [  1   1   1   1 ]    t4 能看到所有 token
 输出 (送入下一个 Decoder Block)
 ```
 
-### 1.5.7 LLaMA 架构创新总结
+### LLaMA 架构创新总结
 
 LLaMA 系列相对于原始 Transformer 做了多项工程化改进，这些改进已成为后续开源模型的标准配置：
 
@@ -338,11 +358,13 @@ LLaMA 系列相对于原始 Transformer 做了多项工程化改进，这些改�
 
 ---
 
-## 2. LLM 推理两阶段：Prefill 与 Decode
+<a id="s03"></a>
+
+## 03 · LLM 推理两阶段：Prefill 与 Decode
 
 这是理解 LLM 推理优化的最核心概念，所有后续的 KV Cache、Continuous Batching、PD 分离等技术都建立在这个基础之上。
 
-### 2.1 Prefill 阶段（预填充）
+### Prefill 阶段（预填充）
 
 **核心任务**: 处理完整的 input prompt，生成第一个输出 token 和初始 KV Cache。
 
@@ -387,7 +409,7 @@ Prefill FLOPS ≈ 2 * P * N
   实际耗时 (考虑效率 ~60%): ≈ 1.5s
 ```
 
-### 2.2 Decode 阶段（解码）
+### Decode 阶段（解码）
 
 **核心任务**: 逐 token 自回归生成，每步只处理 1 个新 token，利用已缓存的 KV Cache。
 
@@ -431,7 +453,7 @@ Decode FLOPS per step ≈ 2 * P * 1 = 2P
   实际耗时受 **内存带宽** 限制，而非计算能力
 ```
 
-### 2.3 两阶段对比全景图
+### 两阶段对比全景图
 
 ```
 时间轴 ──────────────────────────────────────────────────────►
@@ -464,9 +486,11 @@ Decode FLOPS per step ≈ 2 * P * 1 = 2P
 
 ---
 
-## 3. 核心性能指标
+<a id="s04"></a>
 
-### 3.1 指标定义与公式
+## 04 · 核心性能指标
+
+### 指标定义与公式
 
 掌握以下指标是评估和优化 LLM 推理系统的基础：
 
@@ -479,7 +503,7 @@ Decode FLOPS per step ≈ 2 * P * 1 = 2P
 | QPS | Queries Per Second | 每秒处理的请求数 | requests/s | 10-100 req/s |
 | E2E Latency | 端到端延迟 | 完整请求的总耗时 | TTFT + TPOT × output_length | 3s - 30s |
 
-### 3.2 TTFT vs TPOT：不同场景的优先级
+### TTFT vs TPOT：不同场景的优先级
 
 ```python
 # 不同应用场景对指标的侧重
@@ -511,7 +535,7 @@ scenarios = {
 }
 ```
 
-### 3.3 Latency vs Throughput 的权衡
+### Latency vs Throughput 的权衡
 
 ```
                      Latency vs Throughput 权衡曲线
@@ -537,7 +561,7 @@ scenarios = {
     ● 离线批处理: 最大化 throughput，放宽 latency
 ```
 
-### 3.4 SLO (Service Level Objectives) 定义
+### SLO (Service Level Objectives) 定义
 
 ```python
 # 生产环境典型 SLO 配置示例
@@ -563,9 +587,11 @@ class InferenceSLO:
 
 ---
 
-## 4. Continuous Batching（连续批处理）
+<a id="s05"></a>
 
-### 4.1 Static Batching 的问题
+## 05 · Continuous Batching（连续批处理）
+
+### Static Batching 的问题
 
 传统的 Static Batching 方式会导致严重的 GPU 浪费：
 
@@ -588,7 +614,7 @@ Static Batching (传统方式):
   3. GPU 利用率极低 (可能只有 30-50%)
 ```
 
-### 4.2 Continuous Batching 原理
+### Continuous Batching 原理
 
 Continuous Batching（也叫 Iteration-level Scheduling）的核心思想：**以 decode iteration 为调度粒度，而非以 request 为粒度**。
 
@@ -609,7 +635,7 @@ Continuous Batching (连续批处理):
 
 > **Orca 论文 (OSDI 2022)**: 首次提出 iteration-level scheduling，将 batching 粒度从"请求级"细化到"迭代级"，开创性地解决了 LLM 推理中的 GPU 利用率问题。后续 vLLM、TGI 等框架均采用此思想。
 
-### 4.3 Continuous Batching 调度伪代码
+### Continuous Batching 调度伪代码
 
 ```python
 class ContinuousBatchingScheduler:
@@ -689,7 +715,7 @@ class ContinuousBatchingScheduler:
             self.run_iteration()
 ```
 
-### 4.4 性能提升数据
+### 性能提升数据
 
 | 场景 | Static Batching | Continuous Batching | 提升 |
 |------|----------------|--------------------| -----|
@@ -702,9 +728,11 @@ class ContinuousBatchingScheduler:
 
 ---
 
-## 5. KV Cache 基础
+<a id="s06"></a>
 
-### 5.1 什么是 KV Cache
+## 06 · KV Cache 基础
+
+### 什么是 KV Cache
 
 在 Transformer 的 Self-Attention 计算中，每个 token 需要与之前所有 token 的 Key 和 Value 向量做注意力计算。如果不缓存，每次生成新 token 都要重新计算所有历史 token 的 K、V，这是极大的计算浪费。
 
@@ -730,7 +758,7 @@ Self-Attention 计算:
   节省的计算量: 从 O(n^2) 降至 O(n)，代价是需要存储 KV Cache
 ```
 
-### 5.2 KV Cache 内存计算公式
+### KV Cache 内存计算公式
 
 ```
 KV Cache 内存 = 2 × n_layers × d_model × seq_len × batch_size × precision_bytes
@@ -744,7 +772,7 @@ KV Cache 内存 = 2 × n_layers × d_model × seq_len × batch_size × precision
   precision_bytes = 数据精度 (FP16=2, FP8=1, INT8=1)
 ```
 
-### 5.3 主流模型 KV Cache 内存占用
+### 主流模型 KV Cache 内存占用
 
 ```python
 def calc_kv_cache_memory_gb(
@@ -796,7 +824,7 @@ models = {
 
 > **震撼数据**: Llama-3-70B 模型权重 (FP16) 约 140 GB。但当 batch=128, seq_len=128K 时，KV Cache 需要 **2560 GB**——是模型权重的 18 倍！KV Cache 才是推理服务的内存瓶颈。
 
-### 5.4 KV Cache 优化方向
+### KV Cache 优化方向
 
 ```
 KV Cache 优化技术概览:
@@ -818,13 +846,15 @@ KV Cache 优化技术概览:
 
 ---
 
-## 6. 模型并行基础 (Parallelism Primer)
+<a id="s07"></a>
+
+## 07 · 模型并行基础 (Parallelism Primer)
 
 当单张 GPU 无法容纳完整模型时，需要使用模型并行技术。
 
-### 6.1 四种并行策略
+### 四种并行策略
 
-#### 6.1.1 Tensor Parallelism (TP) — 张量并行
+#### Tensor Parallelism (TP) — 张量并行
 
 将单个层的权重矩阵切分到多张 GPU 上，每张 GPU 计算一部分，然后通过 AllReduce 汇总。
 
@@ -858,7 +888,7 @@ Layer 的权重矩阵 W [d_model × d_model]
   - TP 度一般 = 单机 GPU 数
 ```
 
-#### 6.1.2 Pipeline Parallelism (PP) — 流水线并行
+#### Pipeline Parallelism (PP) — 流水线并行
 
 将模型的不同层分配到不同 GPU 上，数据按流水线方式通过。
 
@@ -878,7 +908,7 @@ Input──►│  GPU 0   │─►│  GPU 1   │─►│  GPU 2   │─►
   - PP 度一般 = 机器数
 ```
 
-#### 6.1.3 Data Parallelism (DP) — 数据并行
+#### Data Parallelism (DP) — 数据并行
 
 多个完整的模型副本处理不同的请求。
 
@@ -902,7 +932,7 @@ Data Parallelism (DP=2):
   - 每个副本独立，无通信开销
 ```
 
-#### 6.1.4 Expert Parallelism (EP) — 专家并行
+#### Expert Parallelism (EP) — 专家并行
 
 MoE (Mixture of Experts) 模型专属，将不同的 Expert 分配到不同 GPU。
 
@@ -919,7 +949,7 @@ Token ──► Router ──► 选择 Top-2 Experts
 需要 All-to-All 通信: 每个 GPU 把 token 发送到对应的 Expert 所在 GPU
 ```
 
-### 6.2 并行策略选择指南
+### 并行策略选择指南
 
 | 并行策略 | 解决的问题 | 通信需求 | 适用范围 | 典型配置 |
 |---------|-----------|---------|---------|---------|
@@ -928,7 +958,7 @@ Token ──► Router ──► 选择 Top-2 Experts
 | DP | 吞吐不够，需要多副本 | 无 (副本独立) | 任意 | DP=2-N |
 | EP | MoE 专家数太多 | 高 (All-to-All) | MoE 模型 | EP=4-8 |
 
-### 6.3 常见部署配置示例
+### 常见部署配置示例
 
 ```python
 # 典型的并行配置方案
@@ -964,9 +994,11 @@ deployment_configs = {
 
 ---
 
-## 7. LLM 服务架构模式
+<a id="s08"></a>
 
-### 7.1 架构演进路线
+## 08 · LLM 服务架构模式
+
+### 架构演进路线
 
 ```
 LLM 服务架构演进:
@@ -983,7 +1015,7 @@ LLM 服务架构演进:
   QPS < 5             QPS < 50                QPS > 100
 ```
 
-### 7.2 Level 1: 单实例服务
+### Level 1: 单实例服务
 
 ```
 ┌─────────────────────────────────────────┐
@@ -997,7 +1029,7 @@ LLM 服务架构演进:
 └─────────────────────────────────────────┘
 ```
 
-### 7.3 Level 2: 多副本 + 负载均衡
+### Level 2: 多副本 + 负载均衡
 
 ```
 ┌──────────────────────────────────────────────────────┐
@@ -1026,7 +1058,7 @@ LLM 服务架构演进:
 └──────────────────────────────────────────────────────┘
 ```
 
-### 7.4 Level 3: Prefill-Decode 分离架构 (PD Disaggregation)
+### Level 3: Prefill-Decode 分离架构 (PD Disaggregation)
 
 这是 2024 年最热门的推理架构优化方向。核心思想：**既然 Prefill 是 compute-bound，Decode 是 memory-bound，为什么要让它们在同一组 GPU 上竞争资源？**
 
@@ -1116,9 +1148,11 @@ Llama-3-70B, prompt=2048 tokens, GQA (8 KV heads):
 
 ---
 
-## 8. 主流推理框架速览
+<a id="s09"></a>
 
-### 8.1 框架全景对比
+## 09 · 主流推理框架速览
+
+### 框架全景对比
 
 | 框架 | 核心特性 | 易用性 | 性能 | 硬件支持 | 适用场景 |
 |------|---------|-------|------|---------|---------|
@@ -1130,7 +1164,7 @@ Llama-3-70B, prompt=2048 tokens, GQA (8 KV heads):
 | **llama.cpp** | CPU/Metal 推理, GGUF 量化 | ★★★★ | ★★★ | CPU, Apple Metal | 端侧/笔记本 |
 | **NVIDIA Dynamo** | 分布式推理编排, PD 分离 | ★★★ | ★★★★★ | NVIDIA | 大规模集群 |
 
-### 8.2 vLLM 核心特性
+### vLLM 核心特性
 
 ```
 vLLM 架构概览:
@@ -1163,7 +1197,7 @@ vLLM 架构概览:
   - 支持 Copy-on-Write 实现 beam search 等共享
 ```
 
-### 8.3 SGLang 核心特性
+### SGLang 核心特性
 
 ```
 SGLang 核心优势:
@@ -1188,7 +1222,7 @@ SGLang 核心优势:
    - Few-shot prompting (相同示例前缀)
 ```
 
-### 8.4 NVIDIA Dynamo 核心特性
+### NVIDIA Dynamo 核心特性
 
 ```
 NVIDIA Dynamo — 分布式推理编排框架:
@@ -1211,9 +1245,11 @@ NVIDIA Dynamo — 分布式推理编排框架:
 
 ---
 
-## 9. 完整代码示例
+<a id="s10"></a>
 
-### 9.1 使用 vLLM 部署 LLM 服务
+## 10 · 完整代码示例
+
+### 使用 vLLM 部署 LLM 服务
 
 ```python
 # ============================================================
@@ -1324,7 +1360,7 @@ for chunk in stream:
 print()
 ```
 
-### 9.2 基本 Benchmark 脚本
+### 基本 Benchmark 脚本
 
 ```python
 #!/usr/bin/env python3
@@ -1481,7 +1517,7 @@ if __name__ == "__main__":
     asyncio.run(run_benchmark())
 ```
 
-### 9.3 Docker 部署示例
+### Docker 部署示例
 
 ```yaml
 # docker-compose.yml — vLLM 服务部署
@@ -1573,11 +1609,13 @@ curl http://localhost:8000/metrics | grep vllm
 
 ---
 
-## 知识图谱
+<a id="s11"></a>
+
+## 11 · 知识图谱
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                    Day01: LLM 推理基础与服务架构 知识图谱                  │
+│                    22.01: LLM 推理基础与服务架构 知识图谱                  │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                                                                         │
 │                        ┌───────────────┐                                │
@@ -1623,12 +1661,14 @@ curl http://localhost:8000/metrics | grep vllm
 │  关键论文: Orca (OSDI'22) → vLLM/PagedAttention (SOSP'23)              │
 │           → DistServe (OSDI'24) → SGLang (2024)                       │
 │                                                                        │
-│  Day02 预告: KV Cache 深入 — PagedAttention, Prefix Caching,           │
-│             KV Cache 量化与压缩                                         │
 │                                                                        │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-> **Day01 总结**: LLM 推理的核心在于理解 Prefill (compute-bound) 和 Decode (memory-bound) 两阶段的本质差异。所有推理优化技术——Continuous Batching、KV Cache 管理、模型并行、PD 分离架构——都是围绕这一差异展开的。掌握 TTFT/TPOT/Throughput 等指标及其权衡，是做好 LLM 推理系统工程的基础。
+> **22.01 总结**: LLM 推理的核心在于理解 Prefill (compute-bound) 和 Decode (memory-bound) 两阶段的本质差异。所有推理优化技术——Continuous Batching、KV Cache 管理、模型并行、PD 分离架构——都是围绕这一差异展开的。掌握 TTFT/TPOT/Throughput 等指标及其权衡，是做好 LLM 推理系统工程的基础。
+
+---
+
+[← 上一篇 · 推理服务监控与 SLA](../../AI推理/Day14-推理可观测性与SLA.md) · [本单元目录](../../CATALOG.md#unit-22) · [下一篇 · vLLM、SGLang 与 TensorRT-LLM 选型 →](Day02-推理引擎对比-vLLM-SGLang-TensorRT-LLM.md)

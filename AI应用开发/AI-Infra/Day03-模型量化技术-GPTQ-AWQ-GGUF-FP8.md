@@ -1,13 +1,31 @@
-# Day03 - 模型量化技术: GPTQ / AWQ / GGUF / FP8
+# GPTQ、AWQ、GGUF 与 FP8 部署
 
-> 7 天 AI Infra 系列 — 第 3 天 | 主题: 大模型量化全景解析
-> 目标: 理解四大主流量化范式的原理、对比及工程实践
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [22 AI 基础设施与平台设计](../../CATALOG.md#unit-22) · 第 03 课
 
----
+> **学习目标**　如何检查量化方案、模型格式和运行后端的兼容性？
 
-## 1. 量化基础
+<details>
+<summary>本篇目录 · 11 节</summary>
 
-### 1.1 什么是量化
+- [01 · 量化基础](#s01)
+- [02 · GPTQ: 基于 Hessian 矩阵的层级量化](#s02)
+- [03 · AWQ: 激活感知权重量化](#s03)
+- [04 · GGUF: llama.cpp 生态的量化格式](#s04)
+- [05 · FP8: Hopper/Blackwell 原生量化](#s05)
+- [06 · 其他量化方法](#s06)
+- [07 · 知识蒸馏 (Knowledge Distillation)](#s07)
+- [08 · 四大量化范式对比](#s08)
+- [09 · 量化选择决策树](#s09)
+- [10 · 实战代码](#s10)
+- [11 · 知识图谱](#s11)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 量化基础
+
+### 什么是量化
 
 > 量化 (Quantization) = 将模型参数从高精度 (FP32) 映射到低精度 (INT8/INT4),
 > 用更少的 bit 表示权重，换取更小显存占用和更快推理速度。
@@ -25,7 +43,7 @@ FP32 (32bit) → FP16/BF16 (16bit) → FP8 (8bit) → INT8 (8bit) → INT4 (4bit
 | FP8  | 1 byte   | ~70 GB  | 1 × H100             |
 | INT4 | 0.5 byte | ~35 GB  | 1 × A100 / 1 × 4090  |
 
-### 1.2 为什么需要量化
+### 为什么需要量化
 
 ```
 ┌──────────────┬──────────────┬──────────────┐
@@ -35,7 +53,7 @@ FP32 (32bit) → FP16/BF16 (16bit) → FP8 (8bit) → INT8 (8bit) → INT4 (4bit
 └──────────────┴──────────────┴──────────────┘
 ```
 
-### 1.3 量化分类
+### 量化分类
 
 **按时机**: PTQ (训练后量化) vs QAT (量化感知训练)
 
@@ -49,7 +67,7 @@ FP32 (32bit) → FP16/BF16 (16bit) → FP8 (8bit) → INT8 (8bit) → INT4 (4bit
 
 **按对象**: Weight-only (仅权重, GPTQ/AWQ/GGUF) vs W+A (权重+激活, SmoothQuant/FP8)
 
-### 1.4 数值格式图解
+### 数值格式图解
 
 ```
 FP32 (32 bits):  ┌S┬─Exp(8)──┬──Mantissa(23)───┐  范围:±3.4×10^38
@@ -64,7 +82,7 @@ INT4 (4 bits):   ┌S┬Val(3)┐                       范围:-8~7, 仅16个值
 > **BF16 vs FP16**: BF16 的 exponent=8bit 与 FP32 相同，动态范围大、训练更稳定，
 > 但 mantissa=7bit 精度低于 FP16。大模型训练已默认用 BF16。
 
-### 1.5 量化误差来源
+### 量化误差来源
 
 ```
 ┌──────────────────┬──────────────────────────┐
@@ -80,12 +98,14 @@ INT4 (4 bits):   ┌S┬Val(3)┐                       范围:-8~7, 仅16个值
 
 ---
 
-## 2. GPTQ: 基于 Hessian 矩阵的层级量化
+<a id="s02"></a>
+
+## 02 · GPTQ: 基于 Hessian 矩阵的层级量化
 
 > **论文**: Frantar et al., 2023 (IST Austria)
 > **贡献**: 首次在合理时间内将 175B 模型量化到 3-4 bit
 
-### 2.1 核心原理
+### 核心原理
 
 ```
 目标: min ||WX - W_q X||²   (最小化量化前后输出差异)
@@ -100,7 +120,7 @@ OBQ→GPTQ 的效率优化:
   GPTQ: 固定列顺序 + 每128列批量处理 + 延迟更新 → 数小时完成
 ```
 
-### 2.2 量化流程
+### 量化流程
 
 ```
 Step 1: 加载 FP16 模型
@@ -115,12 +135,12 @@ Step 3: 逐层量化
 Step 4: 保存量化权重 + scale/zero_point
 ```
 
-### 2.3 Group Size
+### Group Size
 
 > group_size=128 (常用): 每 128 个权重共享一个 scale/zero_point，额外~6% 存储。
 > 越小越精确，但存储开销越大。
 
-### 2.4 优缺点
+### 优缺点
 
 | 优势                 | 劣势                          |
 |---------------------|------------------------------|
@@ -128,7 +148,7 @@ Step 4: 保存量化权重 + scale/zero_point
 | 生态兼容性好           | 被 AWQ 在精度和速度上超越        |
 | vLLM/HuggingFace 支持 | 不支持 CPU 推理               |
 
-### 2.5 代码示例
+### 代码示例
 
 ```python
 from auto_gptq import AutoGPTQForCausalLM, BaseQuantizeConfig
@@ -147,12 +167,14 @@ model.save_quantized("llama-3.1-8b-gptq-int4")
 
 ---
 
-## 3. AWQ: 激活感知权重量化
+<a id="s03"></a>
+
+## 03 · AWQ: 激活感知权重量化
 
 > **论文**: Lin et al., MIT (韩松团队), MLSys 2024 **Best Paper**
 > **核心发现**: 约 1% 的 "显著通道" 决定模型精度，通过 per-channel scaling 保护它们
 
-### 3.1 核心洞察
+### 核心洞察
 
 ```
 某层激活值分布:
@@ -173,7 +195,7 @@ AWQ 解法 (per-channel scaling):
 > 为什么不直接保留 FP16？混合精度 (FP16+INT4) 硬件难优化。
 > AWQ 的 scaling 保持全部 INT4，对推理引擎更友好。
 
-### 3.2 AWQ vs GPTQ
+### AWQ vs GPTQ
 
 | 维度        | GPTQ              | AWQ               |
 |------------|--------------------|--------------------|
@@ -184,7 +206,7 @@ AWQ 解法 (per-channel scaling):
 | 推理kernel  | 通用 CUDA           | Marlin 专用 ✓       |
 | 2026 生态   | 逐渐被取代           | GPU INT4 首选       |
 
-### 3.3 AWQ 量化实战
+### AWQ 量化实战
 
 ```python
 from awq import AutoAWQForCausalLM
@@ -199,7 +221,7 @@ model.save_quantized("llama-3.1-8b-awq")
 # 量化完成! ~4.5 GB (原始 ~16 GB)
 ```
 
-### 3.4 AWQ + vLLM 部署
+### AWQ + vLLM 部署
 
 ```python
 from vllm import LLM, SamplingParams
@@ -210,7 +232,7 @@ outputs = llm.generate(["请解释什么是量化技术"],
                        SamplingParams(temperature=0.7, max_tokens=512))
 ```
 
-### 3.5 Marlin Kernel
+### Marlin Kernel
 
 > Marlin = 专为 INT4 Weight-only 量化设计的高性能 CUDA kernel (IST Austria)
 
@@ -227,7 +249,9 @@ A100 Llama-70B batch=1:
 
 ---
 
-## 4. GGUF: llama.cpp 生态的量化格式
+<a id="s04"></a>
+
+## 04 · GGUF: llama.cpp 生态的量化格式
 
 > GGUF = GPT-Generated Unified Format, llama.cpp 定义的模型格式。
 > 专为 **CPU 和边缘设备推理** 设计，是本地大模型的事实标准。
@@ -237,7 +261,7 @@ A100 Llama-70B batch=1:
       部分 GPU Offload | 生态: Ollama, LM Studio, Jan, GPT4All
 ```
 
-### 4.1 K-Quant 量化系统
+### K-Quant 量化系统
 
 ```
 命名: Q{N}_K_{S/M/L}
@@ -250,7 +274,7 @@ A100 Llama-70B batch=1:
       → 敏感层用高精度, 非敏感层用低精度, 总体接近名义值
 ```
 
-### 4.2 量化级别选择
+### 量化级别选择
 
 | 级别       | 大小(7B) | PPL变化     | 推荐场景                |
 |-----------|---------|------------|------------------------|
@@ -264,7 +288,7 @@ A100 Llama-70B batch=1:
 
 > **实践**: 一般用 Q4_K_M; 追求精度用 Q5_K_M; 永远别用 Q2_K。
 
-### 4.3 Importance Matrix (imatrix)
+### Importance Matrix (imatrix)
 
 ```bash
 # 生成 imatrix (可选校准, 对低bit有明显提升)
@@ -273,7 +297,7 @@ A100 Llama-70B batch=1:
 ./llama-quantize --imatrix imatrix.dat model-f16.gguf model-Q4_K_M.gguf Q4_K_M
 ```
 
-### 4.4 GGUF 实战
+### GGUF 实战
 
 ```bash
 # === 方案 A: llama.cpp 手动量化 ===
@@ -297,7 +321,7 @@ EOF
 ollama create my-llama -f Modelfile
 ```
 
-### 4.5 硬件支持
+### 硬件支持
 
 ```
 ┌──────────────┬──────────────────────────────┐
@@ -312,20 +336,22 @@ ollama create my-llama -f Modelfile
 
 ---
 
-## 5. FP8: Hopper/Blackwell 原生量化
+<a id="s05"></a>
+
+## 05 · FP8: Hopper/Blackwell 原生量化
 
 > NVIDIA H100 Tensor Core 原生支持 FP8 计算。
 > 与 INT8 不同，FP8 是**浮点数**，天然具有动态范围优势。
 > 2025-2026 年已成为 H100/H200 部署的**默认选择**。
 
-### 5.1 两种子格式
+### 两种子格式
 
 ```
 E4M3 (推理首选): ┌S┬Exp(4)┬Man(3)┐  范围±448, 精度更高
 E5M2 (训练首选): ┌S┬Exp(5)┬Man(2)┐  范围±57344, 动态范围更大
 ```
 
-### 5.2 FP8 vs INT8
+### FP8 vs INT8
 
 ```
 INT8 (均匀量化):  -128 ────── 0 ────── 127
@@ -337,7 +363,7 @@ FP8 (浮点量化):  -448 ─ -1 ─ -0.01 ─ 0 ─ 0.01 ─ 1 ─ 448
   → 不需要复杂校准, 简单 per-tensor scaling 即可
 ```
 
-### 5.3 核心优势
+### 核心优势
 
 | 特性         | 详情                                    |
 |-------------|----------------------------------------|
@@ -348,7 +374,7 @@ FP8 (浮点量化):  -448 ─ -1 ─ -0.01 ─ 0 ─ 0.01 ─ 1 ─ 448
 | 零校准       | 无需校准数据, per-tensor dynamic scaling   |
 | 部署极简     | vLLM 加一个参数: `--quantization fp8`      |
 
-### 5.4 FP8 部署实战
+### FP8 部署实战
 
 ```python
 from vllm import LLM, SamplingParams
@@ -368,16 +394,18 @@ vllm serve meta-llama/Llama-3.1-70B-Instruct \
     --quantization fp8 --tensor-parallel-size 2 --port 8000
 ```
 
-### 5.5 NVFP4: Blackwell 下一代
+### NVFP4: Blackwell 下一代
 
 > Blackwell (B200) 引入 NVFP4: 4-bit 浮点, 结合 FP8 浮点优势与 INT4 极致压缩。
 > `┌S┬Exp(2)┬Man(1)┐` → 4x 内存节省 vs FP16, 2026 年早期采用阶段。
 
 ---
 
-## 6. 其他量化方法
+<a id="s06"></a>
 
-### 6.1 SmoothQuant: W8A8
+## 06 · 其他量化方法
+
+### SmoothQuant: W8A8
 
 > Xiao et al., ICML 2023 (韩松团队)。将激活中的离群值 "平滑" 到权重中。
 
@@ -387,7 +415,7 @@ X/s: 缩小激活离群通道 → 激活变"平滑"  |  W·s: 放大对应权重
 结果: 权重和激活都能安全量化到 INT8 → GPU INT8 Tensor Core 硬件加速
 ```
 
-### 6.2 HQQ: 零校准量化
+### HQQ: 零校准量化
 
 ```
 Half-Quadratic Quantization: 不需要任何校准数据, 纯数学优化
@@ -395,7 +423,7 @@ Half-Quadratic Quantization: 不需要任何校准数据, 纯数学优化
 精度: 接近 AWQ, 适合快速原型验证
 ```
 
-### 6.3 bitsandbytes NF4 (QLoRA 基础)
+### bitsandbytes NF4 (QLoRA 基础)
 
 ```python
 from transformers import BitsAndBytesConfig
@@ -408,7 +436,7 @@ bnb_config = BitsAndBytesConfig(
 # 主要用于微调 (QLoRA), 不太用于推理部署
 ```
 
-### 6.4 EXL2: ExLlama v2
+### EXL2: ExLlama v2
 
 > Per-layer variable bit width, 总 bpw 可为任意小数 (如 3.5, 4.25)。
 > 敏感层 6-bit, 非敏感层 2-bit。针对**单用户低延迟**极致优化。
@@ -416,12 +444,14 @@ bnb_config = BitsAndBytesConfig(
 
 ---
 
-## 6.5 知识蒸馏 (Knowledge Distillation)
+<a id="s07"></a>
+
+## 07 · 知识蒸馏 (Knowledge Distillation)
 
 > 知识蒸馏是模型压缩的三大核心技术之一 (蒸馏 / 量化 / 剪枝)。
 > 核心思想: 用大模型 (Teacher) 的 "暗知识" 训练小模型 (Student), 让小模型以更少参数达到接近大模型的效果。
 
-### 6.5.1 核心原理
+### 核心原理
 
 #### Teacher-Student 范式
 
@@ -469,7 +499,7 @@ L = α × T² × KL(softmax(z_teacher / T) ‖ softmax(z_student / T))
 - **KL 散度**: 衡量 Student 软分布与 Teacher 软分布的差异
 - **交叉熵**: 保证 Student 仍然学习正确标签
 
-### 6.5.2 蒸馏策略对比
+### 蒸馏策略对比
 
 | 策略 | 核心思想 | 模仿对象 | 代表工作 | 适用场景 |
 |------|---------|---------|---------|---------|
@@ -495,7 +525,7 @@ L = α × T² × KL(softmax(z_teacher / T) ‖ softmax(z_student / T))
 - 例: Teacher 空间中 "猫-狗" 距离 < "猫-车" 距离 → Student 也要保持这个关系
 - 对比学习 (Contrastive Representation Distillation, CRD) 是代表方法
 
-### 6.5.3 LLM 蒸馏实践
+### LLM 蒸馏实践
 
 #### 典型案例
 
@@ -541,7 +571,7 @@ DeepSeek-R1 (671B MoE Teacher)
 - **量化**: 减少每参数比特 (16bit → 4bit), 无需训练 (PTQ), 精度损失小
 - **最佳实践**: 蒸馏 + 量化组合使用, 达到最大压缩比
 
-### 6.5.4 代码示例: 使用 Hugging Face 实现知识蒸馏
+### 代码示例: 使用 Hugging Face 实现知识蒸馏
 
 ```python
 import torch
@@ -619,7 +649,7 @@ trainer = DistillationTrainer(
 trainer.train()
 ```
 
-### 6.5.5 蒸馏 vs 量化 vs 剪枝 综合对比
+### 蒸馏 vs 量化 vs 剪枝 综合对比
 
 | 维度 | 知识蒸馏 (Distillation) | 量化 (Quantization) | 剪枝 (Pruning) |
 |------|----------------------|--------------------|--------------------|
@@ -637,9 +667,11 @@ trainer.train()
 
 ---
 
-## 7. 四大量化范式对比
+<a id="s08"></a>
 
-### 7.1 综合对比
+## 08 · 四大量化范式对比
+
+### 综合对比
 
 | 维度       | GPTQ          | AWQ           | GGUF          | FP8 E4M3      |
 |-----------|---------------|---------------|---------------|---------------|
@@ -652,7 +684,7 @@ trainer.train()
 | 精度损失   | 1-3% MMLU      | ~0.5-1% MMLU   | 看 Q level     | ~0.1% MMLU     |
 | 适用场景   | GPU 服务器      | GPU 生产推荐 ✓  | 本地/边缘 ✓     | H100+默认 ✓    |
 
-### 7.2 性能参考 (Llama-3.1-70B)
+### 性能参考 (Llama-3.1-70B)
 
 ```
 方案                 内存     吞吐(tok/s)   MMLU    推荐
@@ -665,7 +697,9 @@ GGUF Q4_K_M (CPU):  ~37GB     ~15          76.8%   ✓(CPU)
 
 ---
 
-## 8. 量化选择决策树
+<a id="s09"></a>
+
+## 09 · 量化选择决策树
 
 ```
 你的硬件是什么?
@@ -694,9 +728,11 @@ GGUF Q4_K_M (CPU):  ~37GB     ~15          76.8%   ✓(CPU)
 
 ---
 
-## 9. 实战代码
+<a id="s10"></a>
 
-### 9.1 完整流程: HuggingFace → AWQ → vLLM 部署
+## 10 · 实战代码
+
+### 完整流程: HuggingFace → AWQ → vLLM 部署
 
 ```python
 """完整实战: 原始模型 → AWQ 量化 → vLLM 部署"""
@@ -724,7 +760,7 @@ for o in outputs:
     print(f"问: {o.prompt}\n答: {o.outputs[0].text}\n{'─'*40}")
 ```
 
-### 9.2 Benchmark 对比脚本
+### Benchmark 对比脚本
 
 ```python
 """量化模型性能对比: 内存/速度/质量"""
@@ -754,7 +790,9 @@ benchmark("meta-llama/Llama-3.1-8B-Instruct", "fp8")    # FP8
 
 ---
 
-## 知识图谱
+<a id="s11"></a>
+
+## 11 · 知识图谱
 
 ```
                      ┌──────────────────────┐
@@ -783,6 +821,10 @@ benchmark("meta-llama/Llama-3.1-8B-Instruct", "fp8")    # FP8
 
 ---
 
-> **Day03 小结**: 量化是大模型从实验室走向生产的关键技术。
+> **22.03 小结**: 量化是大模型从实验室走向生产的关键技术。
 > 掌握 **FP8 (数据中心) + AWQ (GPU 服务器) + GGUF (本地设备)** 三大方案，
 > 可覆盖 95% 的部署场景。
+
+---
+
+[← 上一篇 · vLLM、SGLang 与 TensorRT-LLM 选型](Day02-推理引擎对比-vLLM-SGLang-TensorRT-LLM.md) · [本单元目录](../../CATALOG.md#unit-22) · [下一篇 · KV Cache 复用与推理加速 →](Day04-KV-Cache优化与推理加速.md)

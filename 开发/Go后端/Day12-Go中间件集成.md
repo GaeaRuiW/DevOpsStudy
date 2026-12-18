@@ -1,11 +1,31 @@
-## Go 中间件集成：Kafka、Redis、MQ 实战指南
+# Go 与消息队列、缓存集成
+
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [17 Go 服务开发与部署](../../CATALOG.md#unit-17) · 第 05 课
+
+> **学习目标**　消息重复投递时，消费端应如何保护业务状态？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 消息队列核心概念](#s01)
+- [02 · Kafka 在 Go 中的集成（sarama）](#s02)
+- [03 · Consumer Group Rebalance 机制](#s03)
+- [04 · 消息投递语义对比](#s04)
+- [05 · Redis Pub/Sub vs Streams](#s05)
+- [06 · 消息重试与死信队列模式](#s06)
+- [07 · 事件驱动架构模式](#s07)
+- [08 · 中间件选型对比](#s08)
+
+</details>
 
 > 在现代微服务架构中，消息队列和缓存中间件是实现 **异步解耦、流量削峰、事件驱动** 的核心基础设施。本篇覆盖 Kafka、Redis、RabbitMQ 在 Go 中的集成方式，重点讲解消费语义、幂等设计与死信队列模式。
-> 相关主题：[[Day11-Go数据库操作]] | [[Day23-分布式事务与一致性]] | [[Day25-Go缓存设计]] | [[Day22-微服务通信与服务发现]]
+> **延伸阅读**　[Go 数据库连接池与事务](Day11-Go数据库操作.md) | [Go 分布式事务与一致性](Day23-分布式事务与一致性.md) | [Go 缓存设计与并发回源](Day25-Go缓存设计.md) | [Go 微服务通信与服务发现](Day22-微服务通信与服务发现.md)
 
 ---
 
-### 一、消息队列核心概念
+<a id="s01"></a>
+
+## 01 · 消息队列核心概念
 
 ```mermaid
 graph LR
@@ -32,9 +52,11 @@ graph LR
 
 ---
 
-### 二、Kafka 在 Go 中的集成（sarama）
+<a id="s02"></a>
 
-#### 2.1 生产者示例
+## 02 · Kafka 在 Go 中的集成（sarama）
+
+### 生产者示例
 
 ```go
 package kafka
@@ -78,7 +100,7 @@ func SendMessage(producer sarama.SyncProducer, topic, key, value string) (int32,
 }
 ```
 
-#### 2.2 消费者组示例
+### 消费者组示例
 
 ```go
 package kafka
@@ -152,7 +174,9 @@ func StartConsumerGroup(brokers []string, groupID string, topics []string) {
 
 ---
 
-### 三、Consumer Group Rebalance 机制
+<a id="s03"></a>
+
+## 03 · Consumer Group Rebalance 机制
 
 ```mermaid
 sequenceDiagram
@@ -188,7 +212,9 @@ sequenceDiagram
 
 ---
 
-### 四、消息投递语义对比
+<a id="s04"></a>
+
+## 04 · 消息投递语义对比
 
 | 语义 | 说明 | 实现方式 | 适用场景 |
 |------|------|---------|---------|
@@ -224,7 +250,9 @@ func processWithIdempotency(msg *sarama.ConsumerMessage) error {
 
 ---
 
-### 五、Redis Pub/Sub vs Streams
+<a id="s05"></a>
+
+## 05 · Redis Pub/Sub vs Streams
 
 ```mermaid
 graph TB
@@ -285,7 +313,9 @@ func consumeStream(rdb *redis.Client, stream, group, consumer string) {
 
 ---
 
-### 六、消息重试与死信队列模式
+<a id="s06"></a>
+
+## 06 · 消息重试与死信队列模式
 
 ```mermaid
 graph LR
@@ -350,7 +380,9 @@ func (rc *RetryableConsumer) HandleMessage(msg *sarama.ConsumerMessage) error {
 
 ---
 
-### 七、事件驱动架构模式
+<a id="s07"></a>
+
+## 07 · 事件驱动架构模式
 
 ```mermaid
 graph TB
@@ -401,7 +433,9 @@ func (ep *EventPublisher) Publish(ctx context.Context, event Event) error {
 
 ---
 
-### 八、中间件选型对比
+<a id="s08"></a>
+
+## 08 · 中间件选型对比
 
 | 维度 | Kafka | RabbitMQ | Redis Streams |
 |------|-------|----------|---------------|
@@ -412,3 +446,7 @@ func (ep *EventPublisher) Publish(ctx context.Context, event Event) error {
 | 消息回溯 | 支持按 offset | 不支持 | 支持按 ID |
 | 运维复杂度 | 高（依赖 ZK/KRaft） | 中 | 低 |
 | 适用场景 | 大数据流、日志、事件溯源 | 业务消息、RPC | 轻量级队列、缓存旁路 |
+
+---
+
+[← 上一篇 · Go 数据库连接池与事务](Day11-Go数据库操作.md) · [本单元目录](../../CATALOG.md#unit-17) · [下一篇 · Go 项目分层与工程化 →](Day13-Go项目结构与工程化.md)

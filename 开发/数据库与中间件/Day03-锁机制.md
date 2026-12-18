@@ -1,11 +1,31 @@
-## 锁机制 —— MySQL 并发控制的三把钥匙：全局锁、表锁、行锁
+# MySQL 锁与并发控制
 
->
-> **关联主题**：锁是事务隔离的实现手段之一，与 [[Day02-事务与MVCC]] 互为表里。锁的范围取决于 [[Day01-索引与B+树]] 的命中情况。死锁和慢查询密切相关，见 [[Day05-慢查询优化]]。分布式场景下的锁见 [[分布式锁]]。库存扣减的锁选型见 [[百万并发秒杀系统]]。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [13 数据库与中间件](../../CATALOG.md#unit-13) · 第 03 课
+
+> **学习目标**　根据查询条件和索引，判断哪些记录可能被锁住。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 全景：MySQL 锁分类体系](#s01)
+- [02 · 全局锁](#s02)
+- [03 · 表级锁](#s03)
+- [04 · 行锁（Row-Level Locks）](#s04)
+- [05 · 加锁规则](#s05)
+- [06 · 死锁](#s06)
+- [07 · 乐观锁与悲观锁](#s07)
+- [08 · 生产排查工具](#s08)
+- [09 · 知识地图](#s09)
+
+</details>
+
+> **延伸阅读**　锁是事务隔离的实现手段之一，与 [MySQL 事务与 MVCC](Day02-事务与MVCC.md) 互为表里。锁的范围取决于 [MySQL 索引与 B+ 树](Day01-索引与B+树.md) 的命中情况。死锁和慢查询密切相关，见 [MySQL 慢查询与执行计划](Day05-慢查询优化.md)。分布式场景下的锁见 [分布式锁](../分布式系统/分布式锁.md)。库存扣减的锁选型见 [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md)。
 
 ---
 
-### 零、全景：MySQL 锁分类体系
+<a id="s01"></a>
+
+## 01 · 全景：MySQL 锁分类体系
 
 ```mermaid
 graph TB
@@ -39,16 +59,18 @@ graph TB
 
 ---
 
-### 一、全局锁
+<a id="s02"></a>
 
-#### 1. FTWRL（Flush Tables With Read Lock）
+## 02 · 全局锁
+
+### FTWRL（Flush Tables With Read Lock）
 
 ```sql
 FLUSH TABLES WITH READ LOCK;   -- 整个数据库变为只读，所有写操作阻塞
 UNLOCK TABLES;                 -- 释放
 ```
 
-#### 2. 使用场景：全库逻辑备份
+### 使用场景：全库逻辑备份
 
 ```bash
 # 方法一：FTWRL（所有引擎通用，但会阻塞写）
@@ -60,7 +82,7 @@ mysql -e "UNLOCK TABLES;"
 mysqldump --single-transaction -A > full_backup.sql
 ```
 
-#### 3. FTWRL 的生产风险
+### FTWRL 的生产风险
 
 | 风险 | 说明 |
 |------|------|
@@ -72,9 +94,11 @@ mysqldump --single-transaction -A > full_backup.sql
 
 ---
 
-### 二、表级锁
+<a id="s03"></a>
 
-#### 1. 表锁（Table Lock）
+## 03 · 表级锁
+
+### 表锁（Table Lock）
 
 ```sql
 LOCK TABLES t READ;   -- 读锁：当前会话只能读 t，其他会话可读不可写
@@ -84,7 +108,7 @@ UNLOCK TABLES;        -- 释放
 
 > InnoDB 几乎不需要手动加表锁。如果你在 InnoDB 上用 `LOCK TABLES`，说明设计有问题。
 
-#### 2. MDL（Metadata Lock）—— 隐形杀手
+### MDL（Metadata Lock）—— 隐形杀手
 
 MDL 不需要手动加，MySQL 5.5+ **自动**在访问表时加 MDL：
 
@@ -126,7 +150,7 @@ pt-online-schema-change --alter "ADD COLUMN age INT" D=mydb,t=mytable --execute
 gh-ost --alter "ADD COLUMN age INT" --database=mydb --table=mytable --execute
 ```
 
-#### 3. 意向锁（Intention Lock）
+### 意向锁（Intention Lock）
 
 InnoDB **自动加的表级锁**，用于快速判断表中是否有行锁：
 
@@ -146,7 +170,7 @@ InnoDB **自动加的表级锁**，用于快速判断表中是否有行锁：
 
 > **核心目的**：没有意向锁 → 加表锁前要逐行检查行锁（O(n)）。有意向锁 → 只需检查表上的 IS/IX（O(1)）。
 
-#### 4. AUTO-INC 锁
+### AUTO-INC 锁
 
 | 模式 | innodb_autoinc_lock_mode | 性能 | 自增连续性 | 主从安全 |
 |------|--------------------------|------|-----------|---------|
@@ -156,11 +180,13 @@ InnoDB **自动加的表级锁**，用于快速判断表中是否有行锁：
 
 ---
 
-### 三、行锁（Row-Level Locks）
+<a id="s04"></a>
+
+## 04 · 行锁（Row-Level Locks）
 
 > **InnoDB 行锁的本质**：行锁是加在**索引**上的，不是加在数据行上！没用到索引 → 全表扫描 → 锁住所有扫描到的索引记录 ≈ 锁表！
 
-#### 1. Record Lock（记录锁）
+### Record Lock（记录锁）
 
 锁住**某一条索引记录**，不锁间隙。
 
@@ -170,7 +196,7 @@ SELECT * FROM t WHERE id = 10 FOR UPDATE;
 -- 只锁 id=10，不影响 id=5 或 id=15
 ```
 
-#### 2. Gap Lock（间隙锁）
+### Gap Lock（间隙锁）
 
 锁住索引记录之间的**间隙（开区间）**，防止其他事务往间隙里插入新记录。
 
@@ -183,7 +209,7 @@ SELECT * FROM t WHERE id = 7 FOR UPDATE;
 
 > Gap Lock **只在 RR 隔离级别**存在。RC 下没有 Gap Lock。Gap Lock 之间不冲突——唯一目的是**阻止 INSERT**。
 
-#### 3. Next-Key Lock = Record Lock + Gap Lock
+### Next-Key Lock = Record Lock + Gap Lock
 
 锁住一个**左开右闭区间**：(前一条记录, 当前记录]。
 
@@ -195,7 +221,7 @@ SELECT * FROM t WHERE id = 7 FOR UPDATE;
 
 > **InnoDB 在 RR 下的默认加锁类型就是 Next-Key Lock**，这是防止幻读的关键。
 
-#### 4. Insert Intention Lock（插入意向锁）
+### Insert Intention Lock（插入意向锁）
 
 特殊的 Gap Lock，允许**同一间隙不同位置**的并发插入：
 
@@ -206,7 +232,7 @@ SELECT * FROM t WHERE id = 7 FOR UPDATE;
 -- ✅ 不冲突！但如果间隙上有 Gap Lock → 插入意向锁被阻塞
 ```
 
-#### 5. 行锁全景对比
+### 行锁全景对比
 
 ```mermaid
 graph LR
@@ -225,10 +251,11 @@ graph LR
 
 ---
 
-### 四、加锁规则
+<a id="s05"></a>
 
+## 05 · 加锁规则
 
-#### 1. 两个原则 + 两个优化
+### 两个原则 + 两个优化
 
 | 类型 | 内容 |
 |------|------|
@@ -237,7 +264,7 @@ graph LR
 | **优化一** | 唯一索引等值查询命中记录 → Next-Key Lock 退化为 **Record Lock** |
 | **优化二** | 等值查询向右遍历到不满足条件的记录 → Next-Key Lock 退化为 **Gap Lock** |
 
-#### 2. 具体场景分析
+### 具体场景分析
 
 ```sql
 CREATE TABLE t (
@@ -311,9 +338,11 @@ graph LR
 
 ---
 
-### 五、死锁
+<a id="s06"></a>
 
-#### 1. 死锁产生：两个事务以不同顺序加锁
+## 06 · 死锁
+
+### 死锁产生：两个事务以不同顺序加锁
 
 ```sql
 -- TX1                                  -- TX2
@@ -333,7 +362,7 @@ graph LR
     style TX2 fill:#fadbd8,stroke:#e74c3c
 ```
 
-#### 2. InnoDB 死锁处理
+### InnoDB 死锁处理
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
@@ -342,7 +371,7 @@ graph LR
 
 > **热点行注意**：大量事务更新同一行时，死锁检测本身成为瓶颈（O(n^2)），可在应用层排队。
 
-#### 3. 查看死锁信息
+### 查看死锁信息
 
 ```sql
 SHOW ENGINE INNODB STATUS\G
@@ -354,7 +383,7 @@ SHOW ENGINE INNODB STATUS\G
 SET GLOBAL innodb_print_all_deadlocks = ON;  -- 记录所有死锁到错误日志
 ```
 
-#### 4. 死锁预防策略
+### 死锁预防策略
 
 | 策略 | 说明 | 优先级 |
 |------|------|--------|
@@ -366,9 +395,11 @@ SET GLOBAL innodb_print_all_deadlocks = ON;  -- 记录所有死锁到错误日�
 
 ---
 
-### 六、乐观锁与悲观锁
+<a id="s07"></a>
 
-#### 1. 悲观锁（Pessimistic Lock）—— "一定会冲突，先加锁"
+## 07 · 乐观锁与悲观锁
+
+### 悲观锁（Pessimistic Lock）—— "一定会冲突，先加锁"
 
 ```sql
 -- 排他锁（X Lock）
@@ -385,7 +416,7 @@ SELECT * FROM t WHERE id = 1 FOR UPDATE NOWAIT;       -- 拿不到锁立即报�
 SELECT * FROM t WHERE id = 1 FOR UPDATE SKIP LOCKED;  -- 跳过被锁的行
 ```
 
-#### 2. 乐观锁（Optimistic Lock）—— "不会冲突，提交时检测"
+### 乐观锁（Optimistic Lock）—— "不会冲突，提交时检测"
 
 ```sql
 -- 方式一：版本号机制
@@ -398,7 +429,7 @@ WHERE id = 1 AND version = 5;
 UPDATE t SET stock = stock - 1 WHERE id = 1 AND stock = 10;
 ```
 
-#### 3. 选型决策
+### 选型决策
 
 ```mermaid
 graph TB
@@ -419,13 +450,15 @@ graph TB
 | **性能** | 持锁等待，吞吐低 | 无锁，吞吐高 |
 | **风险** | ⚠️ 死锁 | ⚠️ 重试风暴 |
 
-> **[[百万并发秒杀系统]] 最佳实践**：Redis Lua 原子预扣库存（挡住 99%）→ MQ 削峰 → 消费者悲观锁写 MySQL，冲突概率极低。
+> **[百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) 最佳实践**：Redis Lua 原子预扣库存（挡住 99%）→ MQ 削峰 → 消费者悲观锁写 MySQL，冲突概率极低。
 
 ---
 
-### 七、生产排查工具
+<a id="s08"></a>
 
-#### 1. 查看当前锁（MySQL 8.0+）
+## 08 · 生产排查工具
+
+### 查看当前锁（MySQL 8.0+）
 
 ```sql
 -- 所有数据锁
@@ -441,7 +474,7 @@ SELECT * FROM information_schema.INNODB_LOCKS;
 SELECT * FROM information_schema.INNODB_LOCK_WAITS;
 ```
 
-#### 2. InnoDB 状态 & sys 视图
+### InnoDB 状态 & sys 视图
 
 ```sql
 -- 最全面的锁诊断
@@ -454,7 +487,7 @@ SELECT * FROM sys.innodb_lock_waits\G
 -- 关键字段：waiting_query / blocking_trx_id / locked_table
 ```
 
-#### 3. 排查流程
+### 排查流程
 
 ```mermaid
 graph TB
@@ -472,18 +505,20 @@ graph TB
 
 ---
 
-### 知识地图
+<a id="s09"></a>
 
-| Day | 主题 | 笔记链接 | 与锁机制的关联 |
+## 09 · 知识地图
+
+| 课次 | 主题 | 笔记链接 | 与锁机制的关联 |
 |-----|------|---------|---------------|
-| Day 1 | 索引与 B+ 树 | [[Day01-索引与B+树]] | 行锁加在索引上，无索引 = 锁表 |
-| Day 2 | 事务与 MVCC | [[Day02-事务与MVCC]] | MVCC 快照读无锁，当前读才加锁 |
-| **Day 3** | **锁机制** | **本文** | -- |
-| Day 4 | 高可用与分库分表 | [[Day04-高可用与分库分表]] | 分库分表后的分布式死锁问题 |
-| Day 5 | 慢查询优化 | [[Day05-慢查询优化]] | 锁等待 = 慢查询的常见原因 |
-| 主 Vault | 分布式锁 | [[分布式锁]] | MySQL 行锁 → Redis 分布式锁 → etcd |
-| 主 Vault | 秒杀系统 | [[百万并发秒杀系统]] | 库存扣减的锁选型：悲观/乐观/Redis |
+| 13.01 | 索引与 B+ 树 | [MySQL 索引与 B+ 树](Day01-索引与B+树.md) | 行锁加在索引上，无索引 = 锁表 |
+| 13.02 | 事务与 MVCC | [MySQL 事务与 MVCC](Day02-事务与MVCC.md) | MVCC 快照读无锁，当前读才加锁 |
+| **13.03** | **锁机制** | **本文** | -- |
+| 13.04 | 高可用与分库分表 | [MySQL 高可用与分库分表](Day04-高可用与分库分表.md) | 分库分表后的分布式死锁问题 |
+| 13.05 | 慢查询优化 | [MySQL 慢查询与执行计划](Day05-慢查询优化.md) | 锁等待 = 慢查询的常见原因 |
+| 主 Vault | 分布式锁 | [分布式锁](../分布式系统/分布式锁.md) | MySQL 行锁 → Redis 分布式锁 → etcd |
+| 主 Vault | 秒杀系统 | [百万并发秒杀系统](../../DevOps/系统设计/百万并发秒杀系统.md) | 库存扣减的锁选型：悲观/乐观/Redis |
 
 ---
 
-> **明日预告**：[[Day04-高可用与分库分表]] —— 主从复制三种模式、读写分离的坑、分库分表策略选型。锁机制是单机并发控制的武器，分布式场景下还需要更多手段。
+[← 上一篇 · MySQL 事务与 MVCC](Day02-事务与MVCC.md) · [本单元目录](../../CATALOG.md#unit-13) · [下一篇 · MySQL 高可用与分库分表 →](Day04-高可用与分库分表.md)

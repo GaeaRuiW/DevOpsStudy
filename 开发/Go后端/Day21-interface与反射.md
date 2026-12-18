@@ -1,11 +1,30 @@
-## interface 与反射 —— 底层存储、nil 陷阱与反射性能
+# Go 接口表示与反射
 
->
-> **关联主题**：interface 的动态分派涉及方法表查找，与 C++ vtable 概念类似但实现不同。反射在 JSON 序列化（`encoding/json`）和 ORM 中大量使用。空 interface `any` 在 Go 1.18 泛型出现后，很多场景可以被 `[T any]` 替代。
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [18 Go 性能与微服务](../../CATALOG.md#unit-18) · 第 07 课
+
+> **学习目标**　接口保存空指针时，为什么与 nil 比较可能为假？
+
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · Interface 内部结构](#s01)
+- [02 · nil interface 陷阱](#s02)
+- [03 · Type Assertion 内部机制](#s03)
+- [04 · 反射基础](#s04)
+- [05 · 反射修改值：CanSet 陷阱](#s05)
+- [06 · 反射的性能开销](#s06)
+- [07 · 反射的正确使用场景](#s07)
+- [08 · Interface 组合与泛型](#s08)
+
+</details>
+
+> **延伸阅读**　interface 的动态分派涉及方法表查找，与 C++ vtable 概念类似但实现不同。反射在 JSON 序列化（`encoding/json`）和 ORM 中大量使用。空 interface `any` 在 Go 1.18 泛型出现后，很多场景可以被 `[T any]` 替代。
 
 ---
 
-### 一、Interface 内部结构
+<a id="s01"></a>
+
+## 01 · Interface 内部结构
 
 Go 的 interface 在 runtime 中有两种表示：
 
@@ -50,7 +69,9 @@ graph LR
 
 ---
 
-### 二、nil interface 陷阱
+<a id="s02"></a>
+
+## 02 · nil interface 陷阱
 
 这是 Go 中最臭名昭著的陷阱之一：
 
@@ -114,7 +135,9 @@ func isReallyNil(err error) bool {
 
 ---
 
-### 三、Type Assertion 内部机制
+<a id="s03"></a>
+
+## 03 · Type Assertion 内部机制
 
 ```go
 var r io.Reader = os.Stdin
@@ -146,7 +169,9 @@ default:
 
 ---
 
-### 四、反射基础
+<a id="s04"></a>
+
+## 04 · 反射基础
 
 ```go
 import "reflect"
@@ -188,7 +213,9 @@ func main() {
 
 ---
 
-### 五、反射修改值：CanSet 陷阱
+<a id="s05"></a>
+
+## 05 · 反射修改值：CanSet 陷阱
 
 ```go
 // 错误：传值 → reflect.Value 不可寻址 → CanSet() == false
@@ -218,7 +245,9 @@ func main() {
 
 ---
 
-### 六、反射的性能开销
+<a id="s06"></a>
+
+## 06 · 反射的性能开销
 
 ```go
 // Benchmark 对比：直接访问 vs 反射访问
@@ -256,7 +285,9 @@ func BenchmarkTypeAssert(b *testing.B) {
 
 ---
 
-### 七、反射的正确使用场景
+<a id="s07"></a>
+
+## 07 · 反射的正确使用场景
 
 | 场景 | 为什么需要反射 | 替代方案 |
 |------|-------------|---------|
@@ -268,7 +299,9 @@ func BenchmarkTypeAssert(b *testing.B) {
 
 ---
 
-### 八、Interface 组合与泛型
+<a id="s08"></a>
+
+## 08 · Interface 组合与泛型
 
 **Interface 组合**：
 
@@ -313,3 +346,7 @@ func Max[T constraints.Ordered](a, b T) T {
 | 性能 | 需要装箱/拆箱（堆分配） | 编译器生成特定类型代码 |
 | 安全性 | panic on wrong type | 编译错误 |
 | 灵活性 | 最高 | 受约束限制 |
+
+---
+
+[← 上一篇 · map 与 slice 的性能陷阱](Day20-map与slice深度.md) · [本单元目录](../../CATALOG.md#unit-18) · [下一篇 · Go 微服务通信与服务发现 →](Day22-微服务通信与服务发现.md)

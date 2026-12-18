@@ -1,14 +1,26 @@
-## Day 01 — Agent 基础与 Function Calling
+# Agent 与函数调用
 
-> **关键词**: Agent, Function Calling, Tool Use, Structured Output, ReAct Loop
->
-> **前置知识**: Python 基础, OpenAI API 基本调用, JSON Schema
->
-> **学习目标**: 理解 Agent 核心概念; 掌握 Function Calling 完整流程; 能独立编写多工具 Agent
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [24 Agent 工具与协作](../../CATALOG.md#unit-24) · 第 01 课
 
----
+> **学习目标**　模型给出调用参数后，谁负责校验、执行并回传结果？
 
-### 1. 什么是 Agent?
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 什么是 Agent?](#s01)
+- [02 · Function Calling 详解](#s02)
+- [03 · Structured Output 与 Pydantic](#s03)
+- [04 · 工具定义最佳实践](#s04)
+- [05 · 完整多工具 Agent 实战](#s05)
+- [06 · 并行工具调用 (Parallel Tool Calls)](#s06)
+- [07 · Chain vs Agent 演进对比](#s07)
+- [08 · 错误处理与安全](#s08)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 什么是 Agent?
 
 > **一句话定义**: Agent = LLM + 工具 + 循环
 
@@ -29,7 +41,7 @@ Agent 调用:
                      直接回答
 ```
 
-#### 1.1 Agent 的三大组件
+### Agent 的三大组件
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -53,7 +65,7 @@ Agent 调用:
 | **Reasoning** (推理) | 分析信息, 决定下一步 | LLM 推理, CoT, ReAct |
 | **Action** (行动) | 执行具体操作 | Function Calling, Code Interpreter |
 
-#### 1.2 Agent Loop 伪代码
+### Agent Loop 伪代码
 
 ```python
 def agent_loop(user_query: str, tools: list, max_turns: int = 10):
@@ -104,9 +116,11 @@ def agent_loop(user_query: str, tools: list, max_turns: int = 10):
 
 ---
 
-### 2. Function Calling 详解
+<a id="s02"></a>
 
-#### 2.1 什么是 Function Calling?
+## 02 · Function Calling 详解
+
+### 什么是 Function Calling?
 
 Function Calling 是 OpenAI 在 2023 年 6 月推出的能力, 让 LLM 能够:
 1. **识别** 用户意图需要调用哪个函数
@@ -116,7 +130,7 @@ Function Calling 是 OpenAI 在 2023 年 6 月推出的能力, 让 LLM 能够:
 > **注意**: LLM 本身 **不执行** 函数, 它只是生成调用指令。
 > 真正的执行由你的代码完成。
 
-#### 2.2 Function Calling 七步流程
+### Function Calling 七步流程
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -147,7 +161,7 @@ Function Calling 是 OpenAI 在 2023 年 6 月推出的能力, 让 LLM 能够:
 └──────────────────────────────────────────────────────────────┘
 ```
 
-#### 2.3 代码示例: get_weather
+### 代码示例: get_weather
 
 ```python
 import openai
@@ -240,7 +254,7 @@ if msg.tool_calls:
     # 输出: 北京今天天气晴朗, 气温 22°C, 湿度 45%。
 ```
 
-#### 2.4 Anthropic Tool Use API 对比
+### Anthropic Tool Use API 对比
 
 > **为什么要学**: Claude 是生产级 Agent 的重要模型选择。Anthropic 的 Tool Use API 与 OpenAI 结构差异很大，
 > 不了解这些差异是开发者踩坑的高频原因。
@@ -309,12 +323,14 @@ result_message = {
 
 ---
 
-### 3. Structured Output 与 Pydantic
+<a id="s03"></a>
+
+## 03 · Structured Output 与 Pydantic
 
 > 除了 Function Calling, OpenAI 还支持 **Structured Output** ——
 > 强制 LLM 输出符合指定 JSON Schema 的结构化数据。
 
-#### 3.1 使用 Pydantic 定义输出格式
+### 使用 Pydantic 定义输出格式
 
 ```python
 from pydantic import BaseModel
@@ -343,7 +359,7 @@ print(f"温度: {weather.temperature}°C")
 print(f"天气: {weather.condition}")
 ```
 
-#### 3.2 Structured Output vs Function Calling
+### Structured Output vs Function Calling
 
 | 对比维度 | Structured Output | Function Calling |
 |----------|-------------------|------------------|
@@ -355,9 +371,11 @@ print(f"天气: {weather.condition}")
 
 ---
 
-### 4. 工具定义最佳实践
+<a id="s04"></a>
 
-#### 4.1 好的工具定义
+## 04 · 工具定义最佳实践
+
+### 好的工具定义
 
 ```python
 # 好的工具定义: 清晰、具体、有约束
@@ -399,7 +417,7 @@ print(f"天气: {weather.condition}")
 }
 ```
 
-#### 4.2 工具定义原则
+### 工具定义原则
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -415,11 +433,11 @@ print(f"天气: {weather.condition}")
 └─────────────────────────────────────────────────────────┘
 ```
 
-#### 4.3 Anthropic 工具设计进阶 (2025)
+### Anthropic 工具设计进阶 (2025)
 
 > **来源**: Anthropic, *"Writing Effective Tools for AI Agents"* (2025)
 
-##### 命名空间 (Namespacing)
+#### 命名空间 (Namespacing)
 
 ```
 ❌ 不好的工具集:
@@ -436,7 +454,7 @@ print(f"天气: {weather.condition}")
 > 工具命名应形成清晰的功能域，减少模型的选择歧义。
 > 如果人类工程师都无法确定该用哪个工具，AI Agent 更不可能选对。
 
-##### Token 高效的工具响应
+#### Token 高效的工具响应
 
 ```python
 # ❌ 工具返回冗余信息（浪费 token）
@@ -454,7 +472,7 @@ def search_files_good(query: str) -> str:
 > **Anthropic 指导**: 工具返回值的 token 数直接影响成本和性能。
 > 返回"刚好够 Agent 做决策"的信息量，不要返回完整的原始数据。
 
-##### 工具数量管理: Tool Search 模式
+#### 工具数量管理: Tool Search 模式
 
 ```python
 """当工具超过 20 个时，不要全部加载到 system prompt"""
@@ -479,7 +497,9 @@ def tool_search(query: str) -> str:
 
 ---
 
-### 5. 完整多工具 Agent 实战
+<a id="s05"></a>
+
+## 05 · 完整多工具 Agent 实战
 
 ```python
 """
@@ -685,7 +705,9 @@ if __name__ == "__main__":
 
 ---
 
-### 6. 并行工具调用 (Parallel Tool Calls)
+<a id="s06"></a>
+
+## 06 · 并行工具调用 (Parallel Tool Calls)
 
 > GPT-4o 等模型支持在一次响应中返回 **多个 tool_calls**,
 > 即并行调用多个工具。
@@ -726,7 +748,9 @@ if msg.tool_calls:
 
 ---
 
-### 7. Chain vs Agent 演进对比
+<a id="s07"></a>
+
+## 07 · Chain vs Agent 演进对比
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -773,7 +797,9 @@ if msg.tool_calls:
 
 ---
 
-### 8. 错误处理与安全
+<a id="s08"></a>
+
+## 08 · 错误处理与安全
 
 ```python
 def safe_dispatch_tool(func_name: str, func_args: dict) -> str:
@@ -811,3 +837,7 @@ def safe_dispatch_tool(func_name: str, func_args: dict) -> str:
 > - LLM 生成的参数 **不可信**, 必须校验
 > - 工具执行要有 **超时** 和 **重试** 机制
 > - 敏感操作 (删除、支付) 需要 **人工确认**
+
+---
+
+[← 上一篇 · Agentic RAG 与评估体系](../RAG开发/Day07-Agentic-RAG与RAG评估体系.md) · [本单元目录](../../CATALOG.md#unit-24) · [下一篇 · MCP 协议与服务端开发 →](Day02-MCP协议详解与Server开发.md)

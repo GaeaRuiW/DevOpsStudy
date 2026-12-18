@@ -1,258 +1,48 @@
 # DevOps 学习笔记
 
-从 [Git 操作实战](DevOps/CICD/Git操作实战.md) 和 [分支与合并](DevOps/CICD/Git分支与合并实战.md) 开始，或按下面的主题选读。示例配置和命令供实验环境练习。
+从提交第一行配置，到排查集群里一次失败的请求。这里整理了 **201 篇笔记**，按学习顺序分成 **25 个单元**。第一次来可以先做下面的 Git 实验，已有基础可以直接按任务选读。
 
-## AI应用开发 · AI-Infra
+[查看全部课程](CATALOG.md) · [文章模板与写作约定](TEMPLATE.md) · [MIT 许可证](LICENSE)
 
-- [Day01-LLM推理基础与服务架构](AI应用开发/AI-Infra/Day01-LLM推理基础与服务架构.md)
-- [Day02-推理引擎对比-vLLM-SGLang-TensorRT-LLM](AI应用开发/AI-Infra/Day02-推理引擎对比-vLLM-SGLang-TensorRT-LLM.md)
-- [Day03-模型量化技术-GPTQ-AWQ-GGUF-FP8](AI应用开发/AI-Infra/Day03-模型量化技术-GPTQ-AWQ-GGUF-FP8.md)
-- [Day04-KV-Cache优化与推理加速](AI应用开发/AI-Infra/Day04-KV-Cache优化与推理加速.md)
-- [Day05-分布式训练与参数高效微调](AI应用开发/AI-Infra/Day05-分布式训练与参数高效微调.md)
-- [Day06-GPU基础设施与集群编排](AI应用开发/AI-Infra/Day06-GPU基础设施与集群编排.md)
-- [Day07-LLMOps生产运维与边缘部署](AI应用开发/AI-Infra/Day07-LLMOps生产运维与边缘部署.md)
+## 第一次练习 · 只提交你想发布的改动
 
-## AI应用开发 · Agentic-Loop
+你把 API 副本数改成了 3，随后又打开了调试日志。同事在另一条分支上把副本数改成了 4。怎样提交扩容、保留调试改动，并把两人的修改合到一起？
 
-- [Day01-Agent-Loop基础与ReAct模式](AI应用开发/Agentic-Loop/Day01-Agent-Loop基础与ReAct模式.md)
-- [Day02-Plan-and-Execute模式](AI应用开发/Agentic-Loop/Day02-Plan-and-Execute模式.md)
-- [Day03-Reflection与自我修正循环](AI应用开发/Agentic-Loop/Day03-Reflection与自我修正循环.md)
-- [Day04-高级模式与生产实践](AI应用开发/Agentic-Loop/Day04-高级模式与生产实践.md)
+1. 打开[Git 日常操作与团队协作](DevOps/CICD/Git操作实战.md)。用本地两个工作目录模拟协作，检查暂存区，解决冲突，再找回一次丢失的提交。
+2. 继续[Git 分支、合并与历史整理](DevOps/CICD/Git分支与合并实战.md)。复用同一组提交，比较快进、合并、变基和压缩提交后的历史。
+3. 用 `git diff` 和 `git log --graph` 验证结果。试着解释为什么文件完全相同，提交历史却不同。
 
-## AI应用开发 · Agent开发
+两篇都可以在临时目录里独立练习，无需 GitHub 账号。涉及集群、云资源或故障注入的实验，请使用隔离的测试环境。
 
-- [Day01-Agent基础与Function-Calling](AI应用开发/Agent开发/Day01-Agent基础与Function-Calling.md)
-- [Day02-MCP协议详解与Server开发](AI应用开发/Agent开发/Day02-MCP协议详解与Server开发.md)
-- [Day03-LangGraph核心概念与开发实战](AI应用开发/Agent开发/Day03-LangGraph核心概念与开发实战.md)
-- [Day04-多Agent架构模式](AI应用开发/Agent开发/Day04-多Agent架构模式.md)
-- [Day05-A2A协议与跨框架协作](AI应用开发/Agent开发/Day05-A2A协议与跨框架协作.md)
-- [Day06-Agent记忆系统设计](AI应用开发/Agent开发/Day06-Agent记忆系统设计.md)
-- [Day07-上下文工程与Agent生产部署](AI应用开发/Agent开发/Day07-上下文工程与Agent生产部署.md)
+## DevOps 主线
 
-## AI应用开发 · RAG开发
+| 阶段 | 推荐顺序 | 验收任务 |
+| --- | --- | --- |
+| 01–03 · 从提交到进程 | [Git 版本控制](CATALOG.md#unit-01) → [Linux 进程与内存](CATALOG.md#unit-02) → [Linux I/O 与排障](CATALOG.md#unit-03) | 解释一次文件读取，并找到进程使用的文件描述符。 |
+| 04–05 · 从网络到容器 | [网络协议与流量转发](CATALOG.md#unit-04) → [容器隔离与运行时](CATALOG.md#unit-05) | 画出一次 HTTP 请求的连接过程，解释容器如何隔离资源。 |
+| 06–09 · Kubernetes | [Kubernetes 控制面与工作负载](CATALOG.md#unit-06) → [Kubernetes 调度与资源管理](CATALOG.md#unit-07) → [Kubernetes 服务与网络](CATALOG.md#unit-08) → [Kubernetes 存储与集群运维](CATALOG.md#unit-09) | 跟踪一份 Deployment，排查 Pod 无法调度或 Service 没有后端的原因。 |
+| 10–12 · 生产交付 | [持续集成与交付](CATALOG.md#unit-10) → [可观测性与可靠性](CATALOG.md#unit-11) → [云基础设施与自动化](CATALOG.md#unit-12) | 设计一次灰度发布，写明告警条件、回滚步骤和自动化方式。 |
 
-- [Day01-RAG核心架构与演进路线](AI应用开发/RAG开发/Day01-RAG核心架构与演进路线.md)
-- [Day02-文本分块与Embedding模型选型](AI应用开发/RAG开发/Day02-文本分块与Embedding模型选型.md)
-- [Day03-向量数据库选型与混合检索](AI应用开发/RAG开发/Day03-向量数据库选型与混合检索.md)
-- [Day04-Reranking与高级检索策略](AI应用开发/RAG开发/Day04-Reranking与高级检索策略.md)
-- [Day05-Self-RAG与CRAG自纠正检索](AI应用开发/RAG开发/Day05-Self-RAG与CRAG自纠正检索.md)
-- [Day06-GraphRAG知识图谱增强](AI应用开发/RAG开发/Day06-GraphRAG知识图谱增强.md)
-- [Day07-Agentic-RAG与RAG评估体系](AI应用开发/RAG开发/Day07-Agentic-RAG与RAG评估体系.md)
+## 按方向深入
 
-## AI推理
+| 方向 | 从哪里开始 | 学习顺序 |
+| --- | --- | --- |
+| 数据与架构 | 已了解请求处理和网络超时 | [数据库与中间件](CATALOG.md#unit-13) → [分布式系统](CATALOG.md#unit-14) → [系统设计案例](CATALOG.md#unit-15) |
+| Go 服务 | 已掌握 Go 基础语法 | [Go 并发与语言基础](CATALOG.md#unit-16) → [Go 服务开发与部署](CATALOG.md#unit-17) → [Go 性能与微服务](CATALOG.md#unit-18) |
+| Python 服务 | 已掌握 Python 基础语法 | [Python 后端开发](CATALOG.md#unit-19) → [数据库与中间件](CATALOG.md#unit-13) |
+| AI 平台 | 熟悉容器与 Kubernetes，先理解推理再选引擎 | [大模型推理原理](CATALOG.md#unit-20) → [推理服务部署与运维](CATALOG.md#unit-21) → [AI 基础设施与平台设计](CATALOG.md#unit-22) |
+| AI 应用 | 能用 Python 调用模型 API | [RAG 检索与评估](CATALOG.md#unit-23) → [Agent 工具与协作](CATALOG.md#unit-24) → [Agent 执行循环](CATALOG.md#unit-25) |
 
-- [Day01-深度学习与神经网络基础](AI推理/Day01-深度学习与神经网络基础.md)
-- [Day02-Transformer与注意力机制](AI推理/Day02-Transformer与注意力机制.md)
-- [Day03-LLM推理全链路](AI推理/Day03-LLM推理全链路.md)
-- [Day04-GPU架构与计算原理](AI推理/Day04-GPU架构与计算原理.md)
-- [Day05-模型精度与量化](AI推理/Day05-模型精度与量化.md)
-- [Day06-KV Cache与显存管理](AI推理/Day06-KV%20Cache与显存管理.md)
-- [Day07-PagedAttention与vLLM](AI推理/Day07-PagedAttention与vLLM.md)
-- [Day08-Continuous Batching与调度](AI推理/Day08-Continuous%20Batching与调度.md)
-- [Day09-多卡推理与并行策略](AI推理/Day09-多卡推理与并行策略.md)
-- [Day10-高级推理优化技术](AI推理/Day10-高级推理优化技术.md)
-- [Day11-推理引擎部署实战](AI推理/Day11-推理引擎部署实战.md)
-- [Day13-性能测试与瓶颈分析](AI推理/Day13-性能测试与瓶颈分析.md)
-- [Day14-推理可观测性与SLA](AI推理/Day14-推理可观测性与SLA.md)
+## 按问题查阅
 
-## DevOps · CICD
+- **Pod 一直 Pending**　[Kubernetes 生产排障手册](DevOps/kubernetes/Kubernetes生产排障Runbook.md) → [kube-scheduler 与节点筛选](DevOps/kubernetes/Scheduler.md) → [PVC 与卷绑定](DevOps/kubernetes/PVC.md)
+- **网关返回 502**　[Ingress 与 HTTP 入口路由](DevOps/kubernetes/Ingress.md) → [Service 与后端地址的关联](DevOps/kubernetes/Service%20与%20Endpoints.md) → [kube-proxy 的内核转发路径](DevOps/kubernetes/kube-proxy%20与内核转发.md)
+- **发布后延迟上升**　[SLI、SLO 与 PromQL 查询](DevOps/可观测性/SLO与PromQL深度.md) → [OpenTelemetry 与分布式追踪](DevOps/可观测性/OpenTelemetry生产实战.md) → [Argo Rollouts 与渐进式交付](DevOps/CICD/渐进式交付.md)
+- **数据库查询越来越慢**　[MySQL 慢查询与执行计划](开发/数据库与中间件/Day05-慢查询优化.md) → [MySQL 索引与 B+ 树](开发/数据库与中间件/Day01-索引与B+树.md) → [MySQL 锁与并发控制](开发/数据库与中间件/Day03-锁机制.md)
+- **推理服务显存不够**　[KV Cache 容量与显存管理](AI推理/Day06-KV%20Cache与显存管理.md) → [vLLM 与 PagedAttention](AI推理/Day07-PagedAttention与vLLM.md) → [多卡推理与并行策略](AI推理/Day09-多卡推理与并行策略.md)
 
-- [DAG流水线与质量门禁](DevOps/CICD/DAG流水线与质量门禁.md)
-- [DevSecOps供应链安全](DevOps/CICD/DevSecOps供应链安全.md)
-- [GitOps与ArgoCD深度](DevOps/CICD/GitOps与ArgoCD深度.md)
-- [Git分支与合并实战](DevOps/CICD/Git分支与合并实战.md)
-- [Git操作实战](DevOps/CICD/Git操作实战.md)
-- [安全治理与合规](DevOps/CICD/安全治理与合规.md)
-- [有状态与大模型部署回滚](DevOps/CICD/有状态与大模型部署回滚.md)
-- [渐进式交付](DevOps/CICD/渐进式交付.md)
+## 阅读与维护
 
-## DevOps · kubernetes
+文章顶部标明所属单元、课次和学习目标。长文提供可展开的章节目录，文末可以继续阅读或返回单元。文件名中的 Day 编号沿用早期路径，阅读顺序以[课程目录](CATALOG.md)为准。
 
-- [CNI](DevOps/kubernetes/CNI.md)
-- [CSI](DevOps/kubernetes/CSI.md)
-- [DaemonSet](DevOps/kubernetes/DaemonSet.md)
-- [Deployment](DevOps/kubernetes/Deployment.md)
-- [Device Plugin](DevOps/kubernetes/Device%20Plugin.md)
-- [Endpoints](DevOps/kubernetes/Endpoints.md)
-- [Helm](DevOps/kubernetes/Helm.md)
-- [Ingress 与 CNI](DevOps/kubernetes/Ingress%20与%20CNI.md)
-- [Ingress](DevOps/kubernetes/Ingress.md)
-- [Kube-APIServer 与 etcd](DevOps/kubernetes/Kube-APIServer%20与%20etcd.md)
-- [Kube-apiserver](DevOps/kubernetes/Kube-apiserver.md)
-- [Kube-controller-manager](DevOps/kubernetes/Kube-controller-manager.md)
-- [Kubelet](DevOps/kubernetes/Kubelet.md)
-- [Kubernetes生产排障Runbook](DevOps/kubernetes/Kubernetes生产排障Runbook.md)
-- [NodeAffinity](DevOps/kubernetes/NodeAffinity.md)
-- [NodeSelector](DevOps/kubernetes/NodeSelector.md)
-- [Operator与CRD](DevOps/kubernetes/Operator与CRD.md)
-- [PV](DevOps/kubernetes/PV.md)
-- [PVC](DevOps/kubernetes/PVC.md)
-- [Pod](DevOps/kubernetes/Pod.md)
-- [Scheduler](DevOps/kubernetes/Scheduler.md)
-- [Scheduler打分机制](DevOps/kubernetes/Scheduler打分机制.md)
-- [Service 与 Endpoints](DevOps/kubernetes/Service%20与%20Endpoints.md)
-- [Service](DevOps/kubernetes/Service.md)
-- [StatefulSet](DevOps/kubernetes/StatefulSet.md)
-- [StorageClass](DevOps/kubernetes/StorageClass.md)
-- [Taint](DevOps/kubernetes/Taint.md)
-- [Toleration](DevOps/kubernetes/Toleration.md)
-- [etcd](DevOps/kubernetes/etcd.md)
-- [kube-proxy 与内核转发](DevOps/kubernetes/kube-proxy%20与内核转发.md)
-- [kube-proxy](DevOps/kubernetes/kube-proxy.md)
-- [kubectl apply 全链路](DevOps/kubernetes/kubectl%20apply%20全链路.md)
-- [发布策略与资源管理](DevOps/kubernetes/发布策略与资源管理.md)
-- [安全与可观测性](DevOps/kubernetes/安全与可观测性.md)
-- [扩展模式与配置管理](DevOps/kubernetes/扩展模式与配置管理.md)
-- [控制循环与调度](DevOps/kubernetes/控制循环与调度.md)
-- [生产运维与集群规划](DevOps/kubernetes/生产运维与集群规划.md)
-
-## DevOps · 云与IaC
-
-- [AWS核心服务与EKS基础](DevOps/云与IaC/AWS核心服务与EKS基础.md)
-- [Ansible自动化运维](DevOps/云与IaC/Ansible自动化运维.md)
-- [DevOps脚本自动化实战](DevOps/云与IaC/DevOps脚本自动化实战.md)
-- [Terraform与IaC工程化](DevOps/云与IaC/Terraform与IaC工程化.md)
-- [成本优化与资源管理](DevOps/云与IaC/成本优化与资源管理.md)
-
-## DevOps · 可观测性
-
-- [DCGM与GPU可观测](DevOps/可观测性/DCGM与GPU可观测.md)
-- [IncidentResponse与RCA](DevOps/可观测性/IncidentResponse与RCA.md)
-- [OpenTelemetry生产实战](DevOps/可观测性/OpenTelemetry生产实战.md)
-- [SLO与PromQL深度](DevOps/可观测性/SLO与PromQL深度.md)
-- [Thanos与VictoriaMetrics](DevOps/可观测性/Thanos与VictoriaMetrics.md)
-- [告警工程与应急响应](DevOps/可观测性/告警工程与应急响应.md)
-- [混沌工程与故障注入](DevOps/可观测性/混沌工程与故障注入.md)
-
-## DevOps · 容器
-
-- [CRI](DevOps/容器/CRI.md)
-- [Docker 镜像与容器生命周期](DevOps/容器/Docker%20镜像与容器生命周期.md)
-- [containerd-shim](DevOps/容器/containerd-shim.md)
-- [containerd](DevOps/容器/containerd.md)
-- [dockershim](DevOps/容器/dockershim.md)
-- [容器运行时](DevOps/容器/容器运行时.md)
-
-## DevOps · 操作系统
-
-- [Cgroup](DevOps/操作系统/Cgroup.md)
-- [IO模型](DevOps/操作系统/IO模型.md)
-- [Linux网络与系统排障](DevOps/操作系统/Linux网络与系统排障.md)
-- [Namespace](DevOps/操作系统/Namespace.md)
-- [eBPF](DevOps/操作系统/eBPF.md)
-- [上下文切换](DevOps/操作系统/上下文切换.md)
-- [内存管理](DevOps/操作系统/内存管理.md)
-- [用户态内核态](DevOps/操作系统/用户态内核态.md)
-- [进程线程协程](DevOps/操作系统/进程线程协程.md)
-
-## DevOps · 系统设计
-
-- [分布式日志平台](DevOps/系统设计/分布式日志平台.md)
-- [分布式配置中心](DevOps/系统设计/分布式配置中心.md)
-- [千卡AI训练集群调度](DevOps/系统设计/千卡AI训练集群调度.md)
-- [大模型推理平台](DevOps/系统设计/大模型推理平台.md)
-- [百万并发秒杀系统](DevOps/系统设计/百万并发秒杀系统.md)
-
-## DevOps · 网络
-
-- [CNI底层原理](DevOps/网络/CNI底层原理.md)
-- [HTTP 的三次进化](DevOps/网络/HTTP%20的三次进化.md)
-- [LVS与Nginx](DevOps/网络/LVS与Nginx.md)
-- [RDMA与RoCEv2](DevOps/网络/RDMA与RoCEv2.md)
-- [TIME_WAIT](DevOps/网络/TIME_WAIT.md)
-- [tcp](DevOps/网络/tcp.md)
-- [udp](DevOps/网络/udp.md)
-- [滑动窗口与拥塞控制](DevOps/网络/滑动窗口与拥塞控制.md)
-- [长连接与短连接](DevOps/网络/长连接与短连接.md)
-
-## 基础概念
-
-- [CPU cache](基础概念/CPU%20cache.md)
-- [Cgroup OOM](基础概念/Cgroup%20OOM.md)
-- [DMA](基础概念/DMA.md)
-- [HugePages](基础概念/HugePages.md)
-- [IPC机制](基础概念/IPC机制.md)
-- [OOM](基础概念/OOM.md)
-- [OverlayFS](基础概念/OverlayFS.md)
-- [Page Cache](基础概念/Page%20Cache.md)
-- [Pause 容器](基础概念/Pause%20容器.md)
-- [TLB](基础概念/TLB.md)
-- [mmap](基础概念/mmap.md)
-- [sendfile](基础概念/sendfile.md)
-- [syscall](基础概念/syscall.md)
-- [寄存器](基础概念/寄存器.md)
-- [文件描述符](基础概念/文件描述符.md)
-- [栈](基础概念/栈.md)
-- [缺页中断](基础概念/缺页中断.md)
-- [虚拟内存空间](基础概念/虚拟内存空间.md)
-- [锁](基础概念/锁.md)
-- [零拷贝](基础概念/零拷贝.md)
-- [页表](基础概念/页表.md)
-
-## 开发 · Go后端
-
-- [Day01-goroutine与GMP调度](开发/Go后端/Day01-goroutine与GMP调度.md)
-- [Day02-channel与CSP并发模型](开发/Go后端/Day02-channel与CSP并发模型.md)
-- [Day03-sync包与并发原语](开发/Go后端/Day03-sync包与并发原语.md)
-- [Day04-context包](开发/Go后端/Day04-context包.md)
-- [Day05-interface与error](开发/Go后端/Day05-interface与error.md)
-- [Day06-Go内存管理与GC](开发/Go后端/Day06-Go内存管理与GC.md)
-- [Day07-slice与map底层](开发/Go后端/Day07-slice与map底层.md)
-- [Day08-net-http标准库](开发/Go后端/Day08-net-http标准库.md)
-- [Day09-Gin框架实战](开发/Go后端/Day09-Gin框架实战.md)
-- [Day10-gRPC与Protobuf](开发/Go后端/Day10-gRPC与Protobuf.md)
-- [Day11-Go数据库操作](开发/Go后端/Day11-Go数据库操作.md)
-- [Day12-Go中间件集成](开发/Go后端/Day12-Go中间件集成.md)
-- [Day13-Go项目结构与工程化](开发/Go后端/Day13-Go项目结构与工程化.md)
-- [Day14-Go服务Docker与K8s部署](开发/Go后端/Day14-Go服务Docker与K8s部署.md)
-- [Day15-Worker Pool模式](开发/Go后端/Day15-Worker%20Pool模式.md)
-- [Day16-Fan-in Fan-out Pipeline](开发/Go后端/Day16-Fan-in%20Fan-out%20Pipeline.md)
-- [Day17-Go并发陷阱](开发/Go后端/Day17-Go并发陷阱.md)
-- [Day18-GMP调度深度](开发/Go后端/Day18-GMP调度深度.md)
-- [Day19-GC与性能调优](开发/Go后端/Day19-GC与性能调优.md)
-- [Day20-map与slice深度](开发/Go后端/Day20-map与slice深度.md)
-- [Day21-interface与反射](开发/Go后端/Day21-interface与反射.md)
-- [Day22-微服务通信与服务发现](开发/Go后端/Day22-微服务通信与服务发现.md)
-- [Day23-分布式事务与一致性](开发/Go后端/Day23-分布式事务与一致性.md)
-- [Day24-Go限流熔断降级](开发/Go后端/Day24-Go限流熔断降级.md)
-- [Day25-Go缓存设计](开发/Go后端/Day25-Go缓存设计.md)
-- [Day26-Go可观测性](开发/Go后端/Day26-Go可观测性.md)
-
-## 开发 · Python后端
-
-- [Day01-Python语言内核](开发/Python后端/Day01-Python语言内核.md)
-- [Day02-高级OOP与元编程](开发/Python后端/Day02-高级OOP与元编程.md)
-- [Day03-迭代器生成器与协程](开发/Python后端/Day03-迭代器生成器与协程.md)
-- [Day04-并发编程](开发/Python后端/Day04-并发编程.md)
-- [Day05-Web框架深度](开发/Python后端/Day05-Web框架深度.md)
-- [Day06-ORM与数据库交互](开发/Python后端/Day06-ORM与数据库交互.md)
-- [Day07-API设计与认证鉴权](开发/Python后端/Day07-API设计与认证鉴权.md)
-- [Day08-测试与代码质量](开发/Python后端/Day08-测试与代码质量.md)
-- [Day09-部署与运维](开发/Python后端/Day09-部署与运维.md)
-- [Day10-设计模式与系统设计](开发/Python后端/Day10-设计模式与系统设计.md)
-
-## 开发 · 分布式系统
-
-- [CAP与BASE](开发/分布式系统/CAP与BASE.md)
-- [Raft](开发/分布式系统/Raft.md)
-- [分布式追踪与日志架构](开发/分布式系统/分布式追踪与日志架构.md)
-- [分布式锁](开发/分布式系统/分布式锁.md)
-- [幂等性](开发/分布式系统/幂等性.md)
-- [熔断与降级](开发/分布式系统/熔断与降级.md)
-- [缓存三大灾难](开发/分布式系统/缓存三大灾难.md)
-- [限流算法](开发/分布式系统/限流算法.md)
-
-## 开发 · 数据库与中间件
-
-- [Day01-索引与B+树](开发/数据库与中间件/Day01-索引与B+树.md)
-- [Day02-事务与MVCC](开发/数据库与中间件/Day02-事务与MVCC.md)
-- [Day03-锁机制](开发/数据库与中间件/Day03-锁机制.md)
-- [Day04-高可用与分库分表](开发/数据库与中间件/Day04-高可用与分库分表.md)
-- [Day05-慢查询优化](开发/数据库与中间件/Day05-慢查询优化.md)
-- [Day06-数据结构底层实现](开发/数据库与中间件/Day06-数据结构底层实现.md)
-- [Day07-持久化与高可用](开发/数据库与中间件/Day07-持久化与高可用.md)
-- [Day08-实战与性能优化](开发/数据库与中间件/Day08-实战与性能优化.md)
-- [Day09-架构与核心机制](开发/数据库与中间件/Day09-架构与核心机制.md)
-- [Day10-生产实战](开发/数据库与中间件/Day10-生产实战.md)
-- [Day11-MongoDB文档模型与引擎](开发/数据库与中间件/Day11-MongoDB文档模型与引擎.md)
-- [Day12-PostgreSQL与MySQL对比](开发/数据库与中间件/Day12-PostgreSQL与MySQL对比.md)
+新增笔记时请使用[文章模板](TEMPLATE.md)，更新目录和相邻文章的导航。示例使用虚构数据，避免提交个人资料、内部地址、密钥或真实环境日志。

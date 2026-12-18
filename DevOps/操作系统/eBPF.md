@@ -1,14 +1,35 @@
-## eBPF —— 内核可编程的瑞士军刀
+# eBPF 与内核可观测性
 
-> **DevOps 核心知识点**：eBPF 到底是什么？为什么它能在不修改内核源码的情况下扩展内核能力？它和传统内核模块的区别？在可观测性和网络领域有哪些杀手级应用？
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [03 Linux I/O 与排障](../../CATALOG.md#unit-03) · 第 08 课
+
+> **学习目标**　解释探针、校验器和 Map 在观测链路中的分工。
+
+<details>
+<summary>本篇目录 · 9 节</summary>
+
+- [01 · 为什么需要 eBPF？](#s01)
+- [02 · eBPF 架构全景](#s02)
+- [03 · eBPF vs 传统内核模块](#s03)
+- [04 · Hook 点与应用场景](#s04)
+- [05 · 杀手级应用](#s05)
+- [06 · eBPF 程序的生命周期](#s06)
+- [07 · eBPF 与 K8s 生态映射](#s07)
+- [08 · eBPF 工具链速查](#s08)
+- [09 · eBPF 的局限性与注意事项](#s09)
+
+</details>
+
+> **思考题**　eBPF 到底是什么？为什么它能在不修改内核源码的情况下扩展内核能力？它和传统内核模块的区别？在可观测性和网络领域有哪些杀手级应用？
 
 ---
 
-### 一、为什么需要 eBPF？
+<a id="s01"></a>
 
-#### 传统内核扩展的痛点
+## 01 · 为什么需要 eBPF？
 
-Linux 内核是操作系统的核心——所有网络包的转发、[[syscall|系统调用]]的处理、文件系统的读写，都发生在[[用户态内核态|内核态]]。然而，如果你想在内核中添加自定义逻辑（比如一种新的网络策略、一套自定义的性能追踪），传统方案只有一条路：**编写 Loadable Kernel Module（LKM，可加载内核模块）**。
+### 传统内核扩展的痛点
+
+Linux 内核是操作系统的核心——所有网络包的转发、[系统调用](../../基础概念/syscall.md)的处理、文件系统的读写，都发生在[内核态](用户态内核态.md)。然而，如果你想在内核中添加自定义逻辑（比如一种新的网络策略、一套自定义的性能追踪），传统方案只有一条路：**编写 Loadable Kernel Module（LKM，可加载内核模块）**。
 
 LKM 的致命问题：
 1. **安全性为零**：内核模块运行在 Ring 0，与内核拥有同等权限。一个空指针解引用就能导致 **Kernel Panic → 整机宕机**。
@@ -16,7 +37,7 @@ LKM 的致命问题：
 3. **版本不兼容**：内核数据结构在不同版本之间频繁变化（没有稳定 ABI），为 5.4 编译的模块在 5.15 上大概率无法加载。
 4. **运维噩梦**：在生产环境的几千台机器上滚动部署一个内核模块，风险等级堪比"带电换引擎"。
 
-#### eBPF 的革命性突破
+### eBPF 的革命性突破
 
 **eBPF（extended Berkeley Packet Filter）** 的核心思想是：**在内核中运行一个沙箱化的虚拟机**，让用户态程序可以安全、动态地注入逻辑到内核的关键路径上。
 
@@ -29,7 +50,9 @@ LKM 的致命问题：
 
 ---
 
-### 二、eBPF 架构全景
+<a id="s02"></a>
+
+## 02 · eBPF 架构全景
 
 ```mermaid
 graph TD
@@ -73,7 +96,7 @@ graph TD
     Maps <-.用户态读取.-> UserSpace
 ```
 
-#### 核心组件详解
+### 核心组件详解
 
 | 组件 | 职责 | 类比 |
 |------|------|------|
@@ -85,7 +108,9 @@ graph TD
 
 ---
 
-### 三、eBPF vs 传统内核模块
+<a id="s03"></a>
+
+## 03 · eBPF vs 传统内核模块
 
 核心结论：**eBPF 用"受限的自由"换来了安全性和可维护性**。
 
@@ -100,10 +125,11 @@ graph TD
 | **功能范围** | 受限：只能调用 Helper Functions，不能任意调用内核函数 | 无限制：可以调用任何内核导出符号 |
 | **生产部署** | 低风险：加载失败只是返回错误，不影响系统 | 高风险：加载失败可能导致系统不稳定 |
 
-
 ---
 
-### 四、Hook 点与应用场景
+<a id="s04"></a>
+
+## 04 · Hook 点与应用场景
 
 eBPF 的威力取决于它能挂载到内核的哪些位置。不同的 Hook 点决定了 eBPF 程序能"看到"什么、能"做"什么。
 
@@ -139,18 +165,18 @@ graph TB
     style CgroupHook2 fill:#1abc9c,color:#fff
 ```
 
-#### Hook 点速查表
+### Hook 点速查表
 
 | Hook 类型 | 挂载位置 | 典型应用场景 | 代表工具/项目 |
 |-----------|---------|-------------|-------------|
 | **XDP (eXpress Data Path)** | 网卡驱动层，数据包进入内核协议栈**之前** | DDoS 防御（百万级 pps 丢包）、高性能负载均衡、流量镜像 | Facebook Katran、Cloudflare |
 | **TC (Traffic Control)** | 内核流量控制层（ingress/egress） | 容器网络数据面、替代 iptables 实现网络策略、流量整形 | **Cilium CNI** 的核心数据面 |
 | **kprobes / kretprobes** | 任意内核函数的入口/返回处 | 性能分析、延迟追踪、内核函数调用链分析 | bpftrace、BCC tools（如 `funclatency`） |
-| **tracepoints** | 内核预定义的静态追踪点 | [[syscall|系统调用]]审计、调度器事件分析、块设备 I/O 追踪 | bpftrace、perf |
-| **cgroup hooks** | [[Cgroup]] 级别的网络/资源事件 | K8s Pod 级别网络策略、容器级别流量控制 | Cilium NetworkPolicy |
+| **tracepoints** | 内核预定义的静态追踪点 | [系统调用](../../基础概念/syscall.md)审计、调度器事件分析、块设备 I/O 追踪 | bpftrace、perf |
+| **cgroup hooks** | [Cgroup](Cgroup.md) 级别的网络/资源事件 | K8s Pod 级别网络策略、容器级别流量控制 | Cilium NetworkPolicy |
 | **socket hooks** | 套接字操作层（connect/sendmsg 等） | Service Mesh 加速（socket 级别重定向，绕过内核协议栈） | Cilium Service Mesh |
 
-#### XDP 的三种工作模式
+### XDP 的三种工作模式
 
 XDP 是 eBPF 在网络领域最强大的 Hook 点，它有三种运行模式，性能从高到低：
 
@@ -162,14 +188,16 @@ XDP 是 eBPF 在网络领域最强大的 Hook 点，它有三种运行模式，�
 
 ---
 
-### 五、杀手级应用
+<a id="s05"></a>
 
-#### 1. Cilium —— 用 eBPF 重塑 K8s 网络
+## 05 · 杀手级应用
+
+### Cilium —— 用 eBPF 重塑 K8s 网络
 
 Cilium 是当今最具影响力的 eBPF 项目，它用 eBPF 从根本上替代了传统 K8s 网络的 iptables 数据面。
 
-**传统 kube-proxy 的痛点**（详见 [[kube-proxy 与内核转发]]）：
-- kube-proxy 通过 iptables/IPVS 实现 [[Service]] 到 Pod 的转发。
+**传统 kube-proxy 的痛点**（详见 [kube-proxy 与内核转发](../kubernetes/kube-proxy%20与内核转发.md)）：
+- kube-proxy 通过 iptables/IPVS 实现 [Service](../kubernetes/Service.md) 到 Pod 的转发。
 - iptables 规则是线性匹配的，**O(N) 复杂度**。当集群中有数千个 Service 时，每个数据包都要遍历上万条规则，延迟线性增长。
 - iptables 规则更新是全量替换，更新一个 Service 需要重写所有规则，大规模集群中规则更新需要数秒。
 
@@ -196,9 +224,9 @@ graph LR
     style BPF fill:#2ecc71,color:#fff
 ```
 
-> 📌 深入参考：[[Ingress 与 CNI|Cilium]]、[[kube-proxy 与内核转发|替代 kube-proxy]]
+> 📌 深入参考：[Cilium](../kubernetes/Ingress%20与%20CNI.md)、[替代 kube-proxy](../kubernetes/kube-proxy%20与内核转发.md)
 
-#### 2. 可观测性三件套
+### 可观测性三件套
 
 eBPF 在可观测性领域的核心优势：**无需修改应用代码（No Instrumentation）**，直接在内核层面采集数据。
 
@@ -214,16 +242,16 @@ eBPF 在可观测性领域的核心优势：**无需修改应用代码（No Inst
 bpftrace -e 'tracepoint:syscalls:sys_enter_openat { printf("%s %s\n", comm, str(args->filename)); }'
 ```
 
-#### 3. 安全：内核级运行时防护
+### 安全：内核级运行时防护
 
 传统的容器安全方案（如 AppArmor、SELinux）是基于静态策略的。eBPF 为安全领域带来了**运行时动态检测**的能力：
 
-- **Tetragon（Cilium 出品）**：在内核层面实时监控进程的 [[syscall|系统调用]]、文件访问、网络连接，支持实时阻断恶意行为（如检测到容器内执行 `curl` 下载可疑脚本时立即 kill）。
+- **Tetragon（Cilium 出品）**：在内核层面实时监控进程的 [系统调用](../../基础概念/syscall.md)、文件访问、网络连接，支持实时阻断恶意行为（如检测到容器内执行 `curl` 下载可疑脚本时立即 kill）。
 - **Falco（CNCF 项目）**：利用 eBPF（或内核模块）监控系统调用，基于规则引擎检测异常行为（如容器内启动 shell、读取 `/etc/shadow`）。
 
-> 📌 深入参考：[[安全与可观测性]]
+> 📌 深入参考：[安全与可观测性](../kubernetes/安全与可观测性.md)
 
-#### 4. Service Mesh 加速：消灭 Sidecar 的额外跳数
+### Service Mesh 加速：消灭 Sidecar 的额外跳数
 
 传统 Service Mesh（如 Istio + Envoy）的架构是每个 Pod 注入一个 Sidecar 代理。每个请求需要经过：
 
@@ -231,7 +259,7 @@ bpftrace -e 'tracepoint:syscalls:sys_enter_openat { printf("%s %s\n", comm, str(
 App → iptables → Envoy Sidecar（当前 Pod）→ 网络 → Envoy Sidecar（目标 Pod）→ iptables → App
 ```
 
-这意味着每个请求额外增加了 **2 次用户态↔内核态切换**（详见 [[用户态内核态]]）和 **2 次 TCP 连接的开销**。
+这意味着每个请求额外增加了 **2 次用户态↔内核态切换**（详见 [用户态内核态](用户态内核态.md)）和 **2 次 TCP 连接的开销**。
 
 **Cilium Service Mesh 的 eBPF 方案**：
 - 用 **socket hook** 直接在内核层面完成 L4 负载均衡和流量重定向。
@@ -240,7 +268,9 @@ App → iptables → Envoy Sidecar（当前 Pod）→ 网络 → Envoy Sidecar�
 
 ---
 
-### 六、eBPF 程序的生命周期
+<a id="s06"></a>
+
+## 06 · eBPF 程序的生命周期
 
 理解一个 eBPF 程序从编写到执行的完整流程：
 
@@ -255,7 +285,7 @@ graph LR
     G --> H["7️⃣ 数据通信<br/>通过 BPF Maps<br/>与用户态交互"]
 ```
 
-#### Verifier 的检查清单
+### Verifier 的检查清单
 
 Verifier 是 eBPF 安全模型的基石。它在程序加载时进行严格的静态分析：
 
@@ -267,23 +297,27 @@ Verifier 是 eBPF 安全模型的基石。它在程序加载时进行严格的�
 
 ---
 
-### 七、eBPF 与 K8s 生态映射
+<a id="s07"></a>
+
+## 07 · eBPF 与 K8s 生态映射
 
 eBPF 并不是孤立的技术，它已经深度融入了 Kubernetes 的各个层面：
 
 | K8s / Linux 概念 | eBPF 的融合方式 | 说明 |
 |------------------|----------------|------|
-| [[Cgroup]] | eBPF cgroup hooks | 在 [[Cgroup]] 级别挂载 eBPF 程序，实现 Pod 级别的网络策略和流量控制。Cilium 的 NetworkPolicy 底层就是 cgroup eBPF |
-| [[Namespace]] | eBPF 可感知 network namespace | eBPF 程序可以读取数据包所属的 network namespace，实现跨 namespace 的流量追踪和策略 |
-| [[kube-proxy 与内核转发]] | Cilium 用 eBPF 替代 iptables/IPVS | 从 O(N) iptables 规则匹配升级为 O(1) BPF Map 查找，大规模集群网络性能提升数倍 |
-| [[安全与可观测性]] | Tetragon / Falco | 用 eBPF 在内核态实时监控 syscall 和进程行为，实现运行时安全检测与响应 |
-| [[IO模型]] | XDP 在 NIC driver 层拦截 | XDP 比 [[IO模型|epoll]] 更早介入数据包处理——epoll 是"数据到了 socket 后高效分发"，XDP 是"数据还没进协议栈就处理掉" |
-| [[用户态内核态]] | eBPF 模糊了用户态/内核态的边界 | 用户编写的逻辑在内核态执行，但受 Verifier 沙箱保护，兼得内核性能与用户态安全 |
-| [[进程线程协程]] | eBPF 追踪进程调度事件 | 通过 tracepoints 追踪 `sched_switch`、`sched_wakeup` 等调度器事件，分析容器级别的 [[上下文切换]] 开销 |
+| [Cgroup](Cgroup.md) | eBPF cgroup hooks | 在 [Cgroup](Cgroup.md) 级别挂载 eBPF 程序，实现 Pod 级别的网络策略和流量控制。Cilium 的 NetworkPolicy 底层就是 cgroup eBPF |
+| [Namespace](Namespace.md) | eBPF 可感知 network namespace | eBPF 程序可以读取数据包所属的 network namespace，实现跨 namespace 的流量追踪和策略 |
+| [kube-proxy 与内核转发](../kubernetes/kube-proxy%20与内核转发.md) | Cilium 用 eBPF 替代 iptables/IPVS | 从 O(N) iptables 规则匹配升级为 O(1) BPF Map 查找，大规模集群网络性能提升数倍 |
+| [安全与可观测性](../kubernetes/安全与可观测性.md) | Tetragon / Falco | 用 eBPF 在内核态实时监控 syscall 和进程行为，实现运行时安全检测与响应 |
+| [IO模型](IO模型.md) | XDP 在 NIC driver 层拦截 | XDP 比 [epoll](IO模型.md) 更早介入数据包处理——epoll 是"数据到了 socket 后高效分发"，XDP 是"数据还没进协议栈就处理掉" |
+| [用户态内核态](用户态内核态.md) | eBPF 模糊了用户态/内核态的边界 | 用户编写的逻辑在内核态执行，但受 Verifier 沙箱保护，兼得内核性能与用户态安全 |
+| [进程线程协程](进程线程协程.md) | eBPF 追踪进程调度事件 | 通过 tracepoints 追踪 `sched_switch`、`sched_wakeup` 等调度器事件，分析容器级别的 [上下文切换](上下文切换.md) 开销 |
 
 ---
 
-### 八、eBPF 工具链速查
+<a id="s08"></a>
+
+## 08 · eBPF 工具链速查
 
 | 工具 | 层级 | 说明 |
 |------|------|------|
@@ -296,7 +330,7 @@ eBPF 并不是孤立的技术，它已经深度融入了 Kubernetes 的各个层
 | **Tetragon** | 安全 | Cilium 出品，eBPF 运行时安全与可观测 |
 | **Pixie** | K8s 可观测 | 自动用 eBPF 采集应用级遥测数据 |
 
-#### BCC 经典工具示例
+### BCC 经典工具示例
 
 ```bash
 # 追踪所有新创建的进程
@@ -317,7 +351,9 @@ fileslower 10  # 显示耗时 > 10ms 的文件 I/O
 
 ---
 
-### 九、eBPF 的局限性与注意事项
+<a id="s09"></a>
+
+## 09 · eBPF 的局限性与注意事项
 
 eBPF 不是万能的。作为 DevOps/SRE 工程师，你需要清醒地认识到它的边界：
 
@@ -326,3 +362,7 @@ eBPF 不是万能的。作为 DevOps/SRE 工程师，你需要清醒地认识到
 3. **栈空间限制**：eBPF 程序的栈大小限制为 **512 字节**，不能声明大型局部变量（需要用 BPF Maps 或 Per-CPU Array 替代）。
 4. **不能直接睡眠**：eBPF 程序不能调用可能睡眠的函数（如内存分配），因为它运行在内核的不可抢占上下文中。
 5. **调试困难**：虽然比内核模块好很多，但 eBPF 程序的调试仍然不如用户态程序直观，主要依赖 `bpf_printk()` 输出到 trace_pipe。
+
+---
+
+[← 上一篇 · sendfile 与文件传输](../../基础概念/sendfile.md) · [本单元目录](../../CATALOG.md#unit-03) · [下一篇 · Linux 网络与系统排障 →](Linux网络与系统排障.md)

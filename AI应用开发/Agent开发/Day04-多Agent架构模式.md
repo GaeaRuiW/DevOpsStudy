@@ -1,10 +1,28 @@
-## Day 04 — 多 Agent 架构模式
+# 多 Agent 协作架构
 
----
+[首页](../../README.md) / [课程目录](../../CATALOG.md) / [24 Agent 工具与协作](../../CATALOG.md#unit-24) · 第 04 课
 
-### 一、为什么需要多 Agent？
+> **学习目标**　什么情况下应把任务分给多个角色，怎样汇总结果？
 
-#### 1.1 单 Agent 的局限性
+<details>
+<summary>本篇目录 · 8 节</summary>
+
+- [01 · 为什么需要多 Agent？](#s01)
+- [02 · 四大编排模式](#s02)
+- [03 · Supervisor 模式（主管模式）](#s03)
+- [04 · Hierarchical 模式（层级模式）](#s04)
+- [05 · Pipeline 模式（管道模式）](#s05)
+- [06 · Swarm 模式（群体模式）](#s06)
+- [07 · 框架对比](#s07)
+- [08 · 完整 Supervisor 多 Agent 代码示例](#s08)
+
+</details>
+
+<a id="s01"></a>
+
+## 01 · 为什么需要多 Agent？
+
+### 单 Agent 的局限性
 
 > **单 Agent** 将所有能力集中在一个 LLM 调用中，当任务复杂度增长时会迅速暴露问题。
 
@@ -32,7 +50,7 @@
  └──────────────────────────────────────────┘
 ```
 
-#### 1.2 多 Agent 的核心思想
+### 多 Agent 的核心思想
 
 > **分而治之（Divide and Conquer）：** 将复杂任务拆解给多个专业化的 Agent，各司其职。
 
@@ -55,7 +73,9 @@
 
 ---
 
-### 二、四大编排模式
+<a id="s02"></a>
+
+## 02 · 四大编排模式
 
 > 根据 LangGraph 社区统计，多 Agent 系统的编排模式使用占比如下：
 
@@ -79,11 +99,13 @@
 
 ---
 
-### 三、Supervisor 模式（主管模式）
+<a id="s03"></a>
+
+## 03 · Supervisor 模式（主管模式）
 
 > **Supervisor 模式**是最主流的多 Agent 编排模式。一个 Supervisor Agent 负责任务分析、子 Agent 选择和结果汇总。
 
-#### 3.1 Supervisor 的五大职责
+### Supervisor 的五大职责
 
 ```text
 Supervisor 的五大职责：
@@ -99,7 +121,7 @@ Supervisor 的五大职责：
   └─────────────────────────────────────────────┘
 ```
 
-#### 3.2 Supervisor 架构图
+### Supervisor 架构图
 
 ```text
 完整的 Supervisor 执行流程：
@@ -139,7 +161,7 @@ Supervisor 的五大职责：
            END → 返回最终报告给用户
 ```
 
-#### 3.3 LangGraph 实现 Supervisor 模式
+### LangGraph 实现 Supervisor 模式
 
 ```python
 from typing import TypedDict, Annotated, Literal
@@ -231,11 +253,13 @@ graph = graph_builder.compile(checkpointer=MemorySaver())
 
 ---
 
-### 四、Hierarchical 模式（层级模式）
+<a id="s04"></a>
+
+## 04 · Hierarchical 模式（层级模式）
 
 > **层级模式**是 Supervisor 模式的扩展：Supervisor 下面还有 Sub-Supervisor，形成树状管理结构。
 
-#### 4.1 层级架构图
+### 层级架构图
 
 ```text
 层级模式：
@@ -258,7 +282,7 @@ graph = graph_builder.compile(checkpointer=MemorySaver())
  └──────┘ └──────┘       └──────┘  └──────┘
 ```
 
-#### 4.2 子图（Subgraph）实现
+### 子图（Subgraph）实现
 
 > **子图** 是 LangGraph 实现层级模式的核心机制：将一组 Agent 编排为独立的图，作为节点嵌入到上层图中。
 
@@ -305,11 +329,13 @@ top_graph = top_builder.compile()
 
 ---
 
-### 五、Pipeline 模式（管道模式）
+<a id="s05"></a>
+
+## 05 · Pipeline 模式（管道模式）
 
 > **Pipeline 模式**是最简单的多 Agent 模式：Agent 按**固定顺序**依次执行，前一个的输出是后一个的输入。
 
-#### 5.1 Pipeline 架构图
+### Pipeline 架构图
 
 ```text
 Pipeline 模式：
@@ -322,7 +348,7 @@ Pipeline 模式：
   特点：固定顺序，无条件边，简单可靠
 ```
 
-#### 5.2 LangGraph 实现
+### LangGraph 实现
 
 ```python
 # Pipeline 模式 —— 全部使用固定边
@@ -351,11 +377,13 @@ pipeline = pipeline_builder.compile()
 
 ---
 
-### 六、Swarm 模式（群体模式）
+<a id="s06"></a>
+
+## 06 · Swarm 模式（群体模式）
 
 > **Swarm 模式**是去中心化的多 Agent 协作：没有固定的调度者，Agent 之间通过 **Handoff（交接）** 机制直接转移控制权。
 
-#### 6.1 Swarm 架构图
+### Swarm 架构图
 
 ```text
 Swarm 模式（去中心化）：
@@ -375,7 +403,7 @@ Swarm 模式（去中心化）：
   没有中央调度者
 ```
 
-#### 6.2 Handoff 机制
+### Handoff 机制
 
 > **Handoff** 是 Swarm 模式的核心：一个 Agent 决定自己无法处理当前任务时，主动将控制权交给另一个更合适的 Agent。
 
@@ -425,7 +453,9 @@ def swarm_router(state):
 
 ---
 
-### 七、框架对比
+<a id="s07"></a>
+
+## 07 · 框架对比
 
 > 多 Agent 领域有多个框架可选，以下是主流框架对比。
 
@@ -456,7 +486,7 @@ def swarm_router(state):
                                             └── 否 → Google ADK / 自研
 ```
 
-#### 7.1 Claude Agent SDK: Subagent 模式
+### Claude Agent SDK: Subagent 模式
 
 > **Claude Agent SDK** 通过 `Agent` 工具实现子 Agent 委派，主 Agent 自动决定何时调用哪个子 Agent。
 > 子 Agent 在独立上下文中运行，互不干扰。
@@ -495,7 +525,7 @@ result = query(
 > - **自动委派**: 主 Agent 通过 `Agent` 工具自动决定何时调用哪个子 Agent
 > - **文件系统定义**: 可在 `.claude/agents/` 目录下用 Markdown 文件定义 Agent，版本控制友好
 
-#### 7.2 共享状态 vs 消息传递
+### 共享状态 vs 消息传递
 
 > 多 Agent 系统的通信机制分为两大范式，选择哪种直接影响架构设计。
 
@@ -537,7 +567,9 @@ result = query(
 
 ---
 
-### 八、完整 Supervisor 多 Agent 代码示例
+<a id="s08"></a>
+
+## 08 · 完整 Supervisor 多 Agent 代码示例
 
 > 以下是一个完整的技术问答系统，包含搜索 Agent 和分析 Agent，由 Supervisor 协调。
 
@@ -730,3 +762,7 @@ if __name__ == "__main__":
     run_query("LangGraph 是什么？有什么优势？请搜索后给我分析报告")
     run_query("帮我对比 LangGraph 和 CrewAI 的异同", thread_id="test-002")
 ```
+
+---
+
+[← 上一篇 · LangGraph 状态与工作流](Day03-LangGraph核心概念与开发实战.md) · [本单元目录](../../CATALOG.md#unit-24) · [下一篇 · A2A 协议与跨框架协作 →](Day05-A2A协议与跨框架协作.md)

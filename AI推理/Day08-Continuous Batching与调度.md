@@ -1,18 +1,33 @@
-# Day08 - Continuous Batching 与调度
+# 连续批处理与请求调度
 
-## Continuous Batching 与调度 —— 推理引擎的吞吐核心
+[首页](../README.md) / [课程目录](../CATALOG.md) / [20 大模型推理原理](../CATALOG.md#unit-20) · 第 08 课
 
-> **关键词**：Static Batching / Continuous Batching / Iteration-level Scheduling / Chunked Prefill / Prefill-Decode 分离
-> **前置知识**：[[Day03-LLM推理全链路]]、[[Day07-PagedAttention与vLLM]]
-> **和部署的关系**：Batching 策略直接决定推理服务的吞吐量和延迟。理解它，才能理解 max_num_seqs、max_num_batched_tokens 这些参数在做什么。
+> **学习目标**　短请求先结束时，空出的批次位置如何复用？
 
----
+<details>
+<summary>本篇目录 · 11 节</summary>
 
-## 一、为什么需要 Batching
+- [01 · 为什么需要 Batching](#s01)
+- [02 · Static Batching 的问题](#s02)
+- [03 · Continuous Batching（Iteration-level Scheduling）](#s03)
+- [04 · Iteration-level 调度的细节](#s04)
+- [05 · Prefill 和 Decode 如何混在一个 Batch 里](#s05)
+- [06 · Chunked Prefill](#s06)
+- [07 · Prefill-Decode 分离（Disaggregated Architecture）](#s07)
+- [08 · Batching 参数调优](#s08)
+- [09 · 不同引擎的 Batching 策略对比](#s09)
+- [10 · 和推理部署的连接](#s10)
+- [11 · 本章小结](#s11)
 
-回顾 Day03 和 Day04 的结论：Decode 阶段每步只生成 1 个 token，需要读取整个模型权重但计算量极小，属于 memory-bound。对于 7B 模型 FP16，decode 一步要从 HBM 读约 14 GB 权重，但只跟 1 个 token 做运算。A100 的带宽 2 TB/s 读 14 GB 约 7ms，这 7ms 里计算单元几乎空闲。
+</details>
 
-结论：**单请求 decode 时，GPU 计算利用率只有 5-10%**。就像一台 64 核的服务器只跑了一个[[进程线程协程|单线程]]程序——算力在白白浪费。
+<a id="s01"></a>
+
+## 01 · 为什么需要 Batching
+
+回顾 20.03 和 20.04 的结论：Decode 阶段每步只生成 1 个 token，需要读取整个模型权重但计算量极小，属于 memory-bound。对于 7B 模型 FP16，decode 一步要从 HBM 读约 14 GB 权重，但只跟 1 个 token 做运算。A100 的带宽 2 TB/s 读 14 GB 约 7ms，这 7ms 里计算单元几乎空闲。
+
+结论：**单请求 decode 时，GPU 计算利用率只有 5-10%**。就像一台 64 核的服务器只跑了一个[单线程](../DevOps/操作系统/进程线程协程.md)程序——算力在白白浪费。
 
 而且要注意：**绝大部分推理时间花在 decode 阶段**。一个请求输出 200 个 token，decode 步骤要执行 200 次，prefill 只执行 1 次。所以 decode 阶段的效率基本决定了整个推理服务的吞吐量。
 
@@ -24,7 +39,7 @@ Batch=32: 读 14GB 权重 → 算 32 个 token → 利用率 ~60%
 权重只读一次，但服务了 32 个请求。吞吐接近线性增长。
 ```
 
-**DevOps 类比**：和 K8s bin-packing 是同一个思想。你不会给一个 2C 的 Pod 独占一台 64C 的 Node；同理，不应该让 GPU 一次只服务一个 decode 请求。K8s 用 [[Scheduler打分机制|MostRequestedPriority]] 把 Pod 打包到 Node，推理引擎用 max_num_seqs 把请求打包到 GPU。
+**DevOps 类比**：和 K8s bin-packing 是同一个思想。你不会给一个 2C 的 Pod 独占一台 64C 的 Node；同理，不应该让 GPU 一次只服务一个 decode 请求。K8s 用 [MostRequestedPriority](../DevOps/kubernetes/Scheduler打分机制.md) 把 Pod 打包到 Node，推理引擎用 max_num_seqs 把请求打包到 GPU。
 
 | 批大小 | GPU 利用率 | 吞吐量(tokens/s) |
 |--------|-----------|------------------|
@@ -37,7 +52,9 @@ Batch=32: 读 14GB 权重 → 算 32 个 token → 利用率 ~60%
 
 ---
 
-## 二、Static Batching 的问题
+<a id="s02"></a>
+
+## 02 · Static Batching 的问题
 
 传统 ML serving 的 batching：收集 N 个请求 → 组成 batch → GPU 处理 → 全部返回。对固定长度任务（图像分类：每张图都是 224x224）完美适用。
 
@@ -87,7 +104,9 @@ Req4 (200 tok):   200 步         0 步     100%
 
 ---
 
-## 三、Continuous Batching（Iteration-level Scheduling）
+<a id="s03"></a>
+
+## 03 · Continuous Batching（Iteration-level Scheduling）
 
 2022 年 Orca 论文提出：**不按 batch 调度，按 iteration（每一步 decode）调度。**
 
@@ -132,7 +151,9 @@ GPU 在 batch 间空闲                    GPU 始终满载
 
 ---
 
-## 四、Iteration-level 调度的细节
+<a id="s04"></a>
+
+## 04 · Iteration-level 调度的细节
 
 调度器在**每一步 decode 之前**执行以下逻辑：
 
@@ -193,7 +214,9 @@ K8s Scheduler:                     推理 Scheduler:
 
 ---
 
-## 五、Prefill 和 Decode 如何混在一个 Batch 里
+<a id="s05"></a>
+
+## 05 · Prefill 和 Decode 如何混在一个 Batch 里
 
 在 continuous batching 中，一个 iteration 可能同时包含 decode 请求（各 1 token）和新加入的 prefill 请求（数百 token）：
 
@@ -229,7 +252,9 @@ K8s Scheduler:                     推理 Scheduler:
 
 ---
 
-## 六、Chunked Prefill
+<a id="s06"></a>
+
+## 06 · Chunked Prefill
 
 场景：30 个请求正在 decode，新来一个 32K token 的长 prompt。
 
@@ -278,7 +303,9 @@ python -m vllm.entrypoints.openai.api_server \
 
 ---
 
-## 七、Prefill-Decode 分离（Disaggregated Architecture）
+<a id="s07"></a>
+
+## 07 · Prefill-Decode 分离（Disaggregated Architecture）
 
 Prefill 是 compute-bound（需要算力），Decode 是 memory-bound（需要带宽）。放在同一 GPU 上互相干扰，就像 CPU 密集型和 I/O 密集型 Pod 混部。
 
@@ -340,7 +367,9 @@ vLLM / SGLang          实验阶段         正在积极开发中
 
 ---
 
-## 八、Batching 参数调优
+<a id="s08"></a>
+
+## 08 · Batching 参数调优
 
 ### max_num_seqs（最大并发序列数）
 
@@ -396,7 +425,9 @@ vLLM / SGLang          实验阶段         正在积极开发中
 
 ---
 
-## 九、不同引擎的 Batching 策略对比
+<a id="s09"></a>
+
+## 09 · 不同引擎的 Batching 策略对比
 
 ```
 ┌──────────────────────┬────────────┬────────────┬────────────────┐
@@ -441,7 +472,9 @@ SGLang 的调度器需要额外管理一个全局 KV Cache 缓存树，调度复
 
 ---
 
-## 十、和推理部署的连接
+<a id="s10"></a>
+
+## 10 · 和推理部署的连接
 
 ### Batching 与 SLA 的权衡
 
@@ -517,7 +550,9 @@ python -m vllm.entrypoints.openai.api_server \
 
 ---
 
-## 十一、本章小结
+<a id="s11"></a>
+
+## 11 · 本章小结
 
 1. **Batching 是吞吐基础**：读一次权重服务多个请求，利用率从 5% 提到 50-90%。
 2. **Static Batching 不适合 LLM**：输出长度不一致 → 短请求等长请求 → 浪费严重。
@@ -525,8 +560,8 @@ python -m vllm.entrypoints.openai.api_server \
 4. **调度器每步五步逻辑**：检查完成 → 检查显存 → 抢占 → 接纳新请求 → 组装 batch。
 5. **Prefill/Decode 混合执行**：decode 搭 prefill 的"便车"，整体利用率更高。
 6. **Chunked Prefill 消除毛刺**：长 prompt 分块和 decode 交替，TPOT P99 稳定。
-7. **PD 分离是进化方向**：各 GPU 各司其职，但 KV Cache 传输（跨节点需 [[RDMA与RoCEv2|RDMA]]）是代价。
-8. **参数调优核心**：逐步调大 max_num_seqs 到 TPOT P99 触及 [[SLO与PromQL深度|SLA]]，用监控验证。
+7. **PD 分离是进化方向**：各 GPU 各司其职，但 KV Cache 传输（跨节点需 [RDMA](../DevOps/网络/RDMA与RoCEv2.md)）是代价。
+8. **参数调优核心**：逐步调大 max_num_seqs 到 TPOT P99 触及 [SLA](../DevOps/可观测性/SLO与PromQL深度.md)，用监控验证。
 
 ```
 关键概念速记:
@@ -540,9 +575,11 @@ Preemption:          KV Cache 不够 → 暂停低优先级 → 类似 Pod Evict
 
 ```
 知识链路:
-Day03 (推理链路)   → prefill/decode 两阶段   → 本章: 如何高效调度这两种操作
-Day04 (GPU 架构)   → compute/memory bound   → 本章: 解释了为什么 batching 有效
-Day07 (PagedAttention) → KV Cache 按 block 管理 → 本章: 调度器如何做资源管理和抢占
+20.03 (推理链路)   → prefill/decode 两阶段   → 本章: 如何高效调度这两种操作
+20.04 (GPU 架构)   → compute/memory bound   → 本章: 解释了为什么 batching 有效
+20.07 (PagedAttention) → KV Cache 按 block 管理 → 本章: 调度器如何做资源管理和抢占
 ```
 
-**下一天预告**：今天把单卡上的 batching 和调度吃透了。但如果模型太大、一张卡放不下怎么办？明天学习 **Day09 - 多卡推理与并行策略**，理解 Tensor Parallelism、Pipeline Parallelism、Data Parallelism 的原理和适用场景，以及 NCCL 通信在其中的角色。
+---
+
+[← 上一篇 · vLLM 与 PagedAttention](Day07-PagedAttention与vLLM.md) · [本单元目录](../CATALOG.md#unit-20) · [下一篇 · 多卡推理与并行策略 →](Day09-多卡推理与并行策略.md)
