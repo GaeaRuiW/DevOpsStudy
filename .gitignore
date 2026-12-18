@@ -1,0 +1,5 @@
+# New paths require explicit review before adding with git add -f.
+*
+!*/
+!.gitignore
+.*/
